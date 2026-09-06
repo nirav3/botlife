@@ -4,11 +4,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { X } from 'lucide-react';
 import { plansApi } from '@/api/plans';
+import { useUnits } from '@/hooks/useUnits';
+import { formatDuration, parseDurationInput } from '@/lib/duration';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import type { ImportedPlan } from '@/lib/planImport';
-import type { WorkoutPlanInput } from '@/types';
+import type { WorkoutPlanInput, ExerciseType } from '@/types';
 import toast from 'react-hot-toast';
 
 const DIFFICULTIES = ['Beginner', 'Intermediate', 'Advanced'];
@@ -17,6 +19,11 @@ const GOALS = ['Strength', 'Hypertrophy', 'Fat Loss', 'General Fitness'];
 interface SetForm {
   setNumber: number;
   targetReps: string;
+  // Cardio only — display-unit strings (duration as "M:SS"/minutes, distance
+  // in the user's km/mi preference), converted to targetDurationSecs/
+  // targetDistanceMeters at save time. See buildPayload().
+  targetDuration: string;
+  targetDistance: string;
   rpe: string;
   isWarmup: boolean;
 }
@@ -24,6 +31,7 @@ interface SetForm {
 interface ExerciseForm {
   name: string;
   muscleGroup: string;
+  exerciseType: ExerciseType;
   notes: string;
   sets: SetForm[];
 }
@@ -36,11 +44,11 @@ interface DayForm {
 }
 
 function emptySet(setNumber: number): SetForm {
-  return { setNumber, targetReps: '', rpe: '', isWarmup: false };
+  return { setNumber, targetReps: '', targetDuration: '', targetDistance: '', rpe: '', isWarmup: false };
 }
 
 function emptyExercise(): ExerciseForm {
-  return { name: '', muscleGroup: '', notes: '', sets: [emptySet(1)] };
+  return { name: '', muscleGroup: '', exerciseType: 'STRENGTH', notes: '', sets: [emptySet(1)] };
 }
 
 function emptyDay(dayNumber: number): DayForm {
@@ -59,7 +67,8 @@ export default function PlanBuilderPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const location = useLocation();
-  const importedPlan = (location.state as { importedPlan?: ImportedPlan } | null)?.importedPlan;
+  const { importedPlan, fromAiChat } = (location.state as { importedPlan?: ImportedPlan; fromAiChat?: boolean } | null) ?? {};
+  const units = useUnits();
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -94,16 +103,20 @@ export default function PlanBuilderPage() {
         exercises: day.exercises.map((ex) => ({
           name: ex.name,
           muscleGroup: ex.muscleGroup,
+          exerciseType: ex.exerciseType ?? 'STRENGTH',
           notes: ex.notes ?? '',
           sets: ex.sets.map((s) => ({
             setNumber: s.setNumber,
-            targetReps: s.targetReps,
+            targetReps: s.targetReps ?? '',
+            targetDuration: s.targetDurationSecs != null ? formatDuration(s.targetDurationSecs) : '',
+            targetDistance: s.targetDistanceMeters != null ? String(units.metersToDisplay(s.targetDistanceMeters)) : '',
             rpe: s.rpe != null ? String(s.rpe) : '',
             isWarmup: s.isWarmup ?? false,
           })),
         })),
       }))
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingPlan]);
 
   // Pre-fill the form from an imported JSON/YAML file (create mode only)
@@ -126,10 +139,13 @@ export default function PlanBuilderPage() {
         exercises: day.exercises.map((ex) => ({
           name: ex.name,
           muscleGroup: ex.muscleGroup,
+          exerciseType: ex.exerciseType ?? 'STRENGTH',
           notes: ex.notes ?? '',
           sets: ex.sets.map((s) => ({
             setNumber: s.setNumber,
-            targetReps: s.targetReps,
+            targetReps: s.targetReps ?? '',
+            targetDuration: s.targetDurationSecs != null ? formatDuration(s.targetDurationSecs) : '',
+            targetDistance: s.targetDistanceMeters != null ? String(units.metersToDisplay(s.targetDistanceMeters)) : '',
             rpe: s.rpe != null ? String(s.rpe) : '',
             isWarmup: s.isWarmup,
           })),
@@ -225,13 +241,24 @@ export default function PlanBuilderPage() {
       exercises: day.exercises.map((ex) => ({
         name: ex.name,
         muscleGroup: ex.muscleGroup,
+        exerciseType: ex.exerciseType,
         notes: ex.notes || undefined,
-        sets: ex.sets.map((s) => ({
-          setNumber: s.setNumber,
-          targetReps: s.targetReps,
-          rpe: s.rpe ? parseFloat(s.rpe) : undefined,
-          isWarmup: s.isWarmup,
-        })),
+        sets: ex.sets.map((s) =>
+          ex.exerciseType === 'CARDIO'
+            ? {
+                setNumber: s.setNumber,
+                targetDurationSecs: parseDurationInput(s.targetDuration) ?? undefined,
+                targetDistanceMeters: units.parseDistanceInput(s.targetDistance) ?? undefined,
+                rpe: s.rpe ? parseFloat(s.rpe) : undefined,
+                isWarmup: s.isWarmup,
+              }
+            : {
+                setNumber: s.setNumber,
+                targetReps: s.targetReps,
+                rpe: s.rpe ? parseFloat(s.rpe) : undefined,
+                isWarmup: s.isWarmup,
+              }
+        ),
       })),
     })),
   });
@@ -253,18 +280,24 @@ export default function PlanBuilderPage() {
     saveMutation.mutate();
   };
 
+  // Came here from "Review & save plan" in the AI chat — abandoning the
+  // review (via the back link or Cancel) should return to that
+  // conversation, not the plans list. The conversation itself survived the
+  // navigation via sessionStorage — see lib/chatPlanStorage.ts.
+  const backTarget = fromAiChat ? '/plans/ai' : '/plans';
+
   return (
     <div className="p-6 max-w-3xl mx-auto space-y-6">
       <div>
-        <button onClick={() => navigate('/plans')} className="text-sm text-muted hover:text-ink mb-1">
-          ← Back to plans
+        <button onClick={() => navigate(backTarget)} className="text-sm text-muted hover:text-ink mb-1">
+          ← Back to {fromAiChat ? 'AI chat' : 'plans'}
         </button>
         <h1 className="text-2xl font-bold text-ink">{isEditing ? 'Edit Plan' : 'Create a Plan'}</h1>
       </div>
 
       {importedPlan && !isEditing && (
         <div className="bg-accent-violet/10 border border-accent-violet/30 text-accent-violet text-sm rounded-lg px-4 py-2.5">
-          Imported from file — review everything below before saving.
+          {fromAiChat ? 'Drafted by AI' : 'Imported from file'} — review everything below before saving.
         </div>
       )}
 
@@ -335,49 +368,107 @@ export default function PlanBuilderPage() {
                         </button>
                       )}
                     </div>
+
+                    {/* Strength vs. cardio — swaps the per-set fields below
+                        between rep-range/RPE/warmup and duration/distance. */}
+                    <div className="flex items-center gap-1 text-xs">
+                      {(['STRENGTH', 'CARDIO'] as const).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() =>
+                            updateExercise(dayIndex, exIndex, {
+                              exerciseType: t,
+                              muscleGroup: t === 'CARDIO' && !ex.muscleGroup ? 'Cardio' : ex.muscleGroup,
+                              // Cardio is a single target, not a list of sets —
+                              // switching type drops any extra rows so a plan
+                              // built as Strength-then-switched-to-Cardio
+                              // doesn't silently carry orphaned set data.
+                              ...(t !== ex.exerciseType ? { sets: [emptySet(1)] } : {}),
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-full border transition-colors ${
+                            ex.exerciseType === t
+                              ? 'bg-accent-violet/15 border-accent-violet text-accent-violet font-medium'
+                              : 'border-line text-muted hover:text-ink'
+                          }`}
+                        >
+                          {t === 'STRENGTH' ? 'Strength' : 'Cardio'}
+                        </button>
+                      ))}
+                    </div>
+
                     <Input label="Notes (optional)" value={ex.notes} onChange={(e) => updateExercise(dayIndex, exIndex, { notes: e.target.value })} placeholder="Add weight when bodyweight is easy" />
 
-                    <div className="space-y-2">
-                      <p className="text-xs text-muted uppercase tracking-wide">Sets</p>
-                      {ex.sets.map((s, setIndex) => (
-                        <div key={setIndex} className="flex items-center gap-2">
-                          <span className="text-xs text-muted w-6 shrink-0">{s.setNumber}</span>
+                    {ex.exerciseType === 'CARDIO' ? (
+                      // Just how far and how long — one target per exercise,
+                      // no set numbers/RPE/warmup (none of that applies to cardio).
+                      <div className="space-y-2">
+                        <p className="text-xs text-muted uppercase tracking-wide">Target</p>
+                        <div className="flex items-center gap-2">
                           <div className="flex-1 min-w-0">
                             <Input
-                              value={s.targetReps}
-                              onChange={(e) => updateSet(dayIndex, exIndex, setIndex, { targetReps: e.target.value })}
-                              placeholder="8-12"
-                            />
-                          </div>
-                          <div className="w-16 shrink-0">
-                            <Input
+                              label={`Distance (${units.distanceUnit})`}
                               type="number"
-                              step="0.5"
-                              value={s.rpe}
-                              onChange={(e) => updateSet(dayIndex, exIndex, setIndex, { rpe: e.target.value })}
-                              placeholder="RPE"
+                              step="0.1"
+                              value={ex.sets[0]?.targetDistance ?? ''}
+                              onChange={(e) => updateSet(dayIndex, exIndex, 0, { targetDistance: e.target.value })}
+                              placeholder="5"
                             />
                           </div>
-                          <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap shrink-0">
-                            <input
-                              type="checkbox"
-                              checked={s.isWarmup}
-                              onChange={(e) => updateSet(dayIndex, exIndex, setIndex, { isWarmup: e.target.checked })}
-                              className="rounded"
+                          <div className="flex-1 min-w-0">
+                            <Input
+                              label="Time"
+                              value={ex.sets[0]?.targetDuration ?? ''}
+                              onChange={(e) => updateSet(dayIndex, exIndex, 0, { targetDuration: e.target.value })}
+                              placeholder="30:00"
                             />
-                            Warmup
-                          </label>
-                          {ex.sets.length > 1 && (
-                            <button type="button" onClick={() => removeSet(dayIndex, exIndex, setIndex)} className="text-danger/60 hover:text-danger shrink-0" aria-label="Remove set">
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          </div>
                         </div>
-                      ))}
-                      <Button type="button" variant="ghost" size="sm" onClick={() => addSet(dayIndex, exIndex)}>
-                        + Set
-                      </Button>
-                    </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-xs text-muted uppercase tracking-wide">Sets</p>
+                        {ex.sets.map((s, setIndex) => (
+                          <div key={setIndex} className="flex items-center gap-2">
+                            <span className="text-xs text-muted w-6 shrink-0">{s.setNumber}</span>
+                            <div className="flex-1 min-w-0">
+                              <Input
+                                value={s.targetReps}
+                                onChange={(e) => updateSet(dayIndex, exIndex, setIndex, { targetReps: e.target.value })}
+                                placeholder="8-12"
+                              />
+                            </div>
+                            <div className="w-16 shrink-0">
+                              <Input
+                                type="number"
+                                step="0.5"
+                                value={s.rpe}
+                                onChange={(e) => updateSet(dayIndex, exIndex, setIndex, { rpe: e.target.value })}
+                                placeholder="RPE"
+                              />
+                            </div>
+                            <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap shrink-0">
+                              <input
+                                type="checkbox"
+                                checked={s.isWarmup}
+                                onChange={(e) => updateSet(dayIndex, exIndex, setIndex, { isWarmup: e.target.checked })}
+                                className="rounded"
+                              />
+                              Warmup
+                            </label>
+                            {ex.sets.length > 1 && (
+                              <button type="button" onClick={() => removeSet(dayIndex, exIndex, setIndex)} className="text-danger/60 hover:text-danger shrink-0" aria-label="Remove set">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        <Button type="button" variant="ghost" size="sm" onClick={() => addSet(dayIndex, exIndex)}>
+                          + Set
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ))}
                 <Button type="button" variant="secondary" size="sm" onClick={() => addExercise(dayIndex)}>
@@ -393,7 +484,7 @@ export default function PlanBuilderPage() {
         </div>
 
         <div className="flex gap-3 justify-end">
-          <Button type="button" variant="secondary" onClick={() => navigate('/plans')}>Cancel</Button>
+          <Button type="button" variant="secondary" onClick={() => navigate(backTarget)}>Cancel</Button>
           <Button type="submit" loading={saveMutation.isPending}>
             {isEditing ? 'Save changes' : 'Create plan'}
           </Button>

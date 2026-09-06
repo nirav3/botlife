@@ -1,5 +1,14 @@
 import type { ExerciseCatalog } from '@prisma/client';
-import { getProgressionType, isLowerBody, buildPerSetSuggestions } from '../../src/services/progression.service';
+jest.mock('../../src/lib/prisma');
+import { prisma } from '../../src/lib/prisma';
+import {
+  getProgressionType,
+  isLowerBody,
+  buildPerSetSuggestions,
+  getProgressionSuggestion,
+  getCardioProgressionType,
+  getCardioProgressionSuggestion,
+} from '../../src/services/progression.service';
 import {
   __setExerciseCatalogCacheForTests,
   __clearExerciseCatalogCacheForTests,
@@ -11,6 +20,7 @@ function catalogRow(overrides: Partial<ExerciseCatalog>): ExerciseCatalog {
     name: 'Test Exercise',
     aliases: [],
     muscleGroup: 'Test',
+    exerciseType: 'STRENGTH',
     bodyRegion: 'UPPER',
     movementPattern: 'ISOLATION',
     equipment: 'OTHER',
@@ -85,6 +95,161 @@ describe('isLowerBody', () => {
   it('negative: FULL_BODY catalog entries are not treated as lower body', () => {
     __setExerciseCatalogCacheForTests([catalogRow({ name: 'Burpees', bodyRegion: 'FULL_BODY' })]);
     expect(isLowerBody('Burpees')).toBe(false);
+  });
+});
+
+describe('getProgressionSuggestion — CARDIO exercises', () => {
+  it('negative: returns null for a CARDIO catalog exercise without touching workout history', async () => {
+    __setExerciseCatalogCacheForTests([
+      catalogRow({ name: 'Running', exerciseType: 'CARDIO', progressionType: null }),
+    ]);
+
+    const result = await getProgressionSuggestion('user-1', 'Running');
+
+    expect(result).toBeNull();
+    // The early exit means it never even queries for history — a weight/reps
+    // progression suggestion doesn't apply to cardio.
+    expect(prisma.workoutSession.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('getCardioProgressionType', () => {
+  it('positive: a catalog PACE entry is classified as pace-type', () => {
+    __setExerciseCatalogCacheForTests([
+      catalogRow({ name: 'Sprint 400s', exerciseType: 'CARDIO', progressionType: 'PACE' }),
+    ]);
+    expect(getCardioProgressionType('Sprint 400s')).toBe('pace');
+  });
+
+  it('positive: a catalog DISTANCE entry is classified as distance-type', () => {
+    __setExerciseCatalogCacheForTests([
+      catalogRow({ name: 'Running', exerciseType: 'CARDIO', progressionType: 'DISTANCE' }),
+    ]);
+    expect(getCardioProgressionType('Running')).toBe('distance');
+  });
+
+  it('negative: falls back to the keyword guess for an exercise not in the catalog', () => {
+    expect(getCardioProgressionType('Interval Sprints')).toBe('pace');
+    expect(getCardioProgressionType('Easy Jog')).toBe('distance');
+  });
+});
+
+// Mock shape matching getCardioExerciseHistory's prisma.workoutSession.findMany
+// query — one entry per session, most-recent first (the order findMany
+// would return with orderBy: startedAt desc).
+function cardioSessions(entries: { distanceMeters: number; durationSecs: number }[]) {
+  return entries.map((e, i) => ({
+    startedAt: new Date(2024, 0, 30 - i),
+    exerciseLogs: [
+      { sets: [{ durationSecs: e.durationSecs, distanceMeters: e.distanceMeters }] },
+    ],
+  }));
+}
+
+describe('getCardioProgressionSuggestion', () => {
+  afterEach(() => {
+    __clearExerciseCatalogCacheForTests();
+  });
+
+  it('negative: returns null when there is no cardio history for this exercise', async () => {
+    (prisma.workoutSession.findMany as jest.Mock).mockResolvedValue([]);
+    const result = await getCardioProgressionSuggestion('user-1', 'Running');
+    expect(result).toBeNull();
+  });
+
+  describe('distance-type (e.g. an easy run)', () => {
+    it('positive: ready to increase distance after holding pace for enough consecutive sessions at ~the same distance', async () => {
+      (prisma.workoutSession.findMany as jest.Mock).mockResolvedValue(
+        cardioSessions([
+          { distanceMeters: 5000, durationSecs: 1800 }, // 6:00/km
+          { distanceMeters: 5000, durationSecs: 1795 },
+          { distanceMeters: 4900, durationSecs: 1760 },
+        ])
+      );
+
+      const result = await getCardioProgressionSuggestion('user-1', 'Running');
+
+      expect(result).not.toBeNull();
+      expect(result!.progressionType).toBe('distance');
+      expect(result!.readyForProgression).toBe(true);
+      expect(result!.reasonKey).toBe('distance_ready');
+      // 10% of 5000m = 500m, rounded to nearest 100m
+      expect(result!.suggestedDistanceMeters).toBe(5500);
+    });
+
+    it('negative: pace held but not enough consecutive sessions yet → hold', async () => {
+      (prisma.workoutSession.findMany as jest.Mock).mockResolvedValue(
+        cardioSessions([
+          { distanceMeters: 5000, durationSecs: 1800 },
+          { distanceMeters: 5000, durationSecs: 1795 },
+        ])
+      );
+
+      const result = await getCardioProgressionSuggestion('user-1', 'Running');
+
+      expect(result!.readyForProgression).toBe(false);
+      expect(result!.reasonKey).toBe('distance_hold');
+      expect(result!.reasonParams.sessionsNeeded).toBe(1);
+    });
+
+    it('negative: pace has slipped recently → working, not ready to go further', async () => {
+      (prisma.workoutSession.findMany as jest.Mock).mockResolvedValue(
+        cardioSessions([
+          { distanceMeters: 5000, durationSecs: 2200 }, // much slower than the prior sessions
+          { distanceMeters: 5000, durationSecs: 1800 },
+          { distanceMeters: 5000, durationSecs: 1795 },
+        ])
+      );
+
+      const result = await getCardioProgressionSuggestion('user-1', 'Running');
+
+      expect(result!.readyForProgression).toBe(false);
+      expect(result!.reasonKey).toBe('distance_working');
+    });
+  });
+
+  describe('pace-type (e.g. sprint intervals)', () => {
+    it('positive: ready for a faster time target once distance has held steady for enough sessions', async () => {
+      (prisma.workoutSession.findMany as jest.Mock).mockResolvedValue(
+        cardioSessions([
+          { distanceMeters: 400, durationSecs: 90 },
+          { distanceMeters: 400, durationSecs: 92 },
+          { distanceMeters: 400, durationSecs: 91 },
+        ])
+      );
+
+      const result = await getCardioProgressionSuggestion('user-1', 'Sprint Intervals');
+
+      expect(result!.progressionType).toBe('pace');
+      expect(result!.readyForProgression).toBe(true);
+      expect(result!.reasonKey).toBe('pace_ready');
+      expect(result!.suggestedDurationSecs).toBeLessThan(90);
+    });
+
+    it('negative: distance held for a couple sessions but not enough yet → hold', async () => {
+      (prisma.workoutSession.findMany as jest.Mock).mockResolvedValue(
+        cardioSessions([
+          { distanceMeters: 400, durationSecs: 90 },
+          { distanceMeters: 400, durationSecs: 92 },
+        ])
+      );
+
+      const result = await getCardioProgressionSuggestion('user-1', 'Sprint Intervals');
+
+      expect(result!.readyForProgression).toBe(false);
+      expect(result!.reasonKey).toBe('pace_hold');
+    });
+
+    it('negative: only one session ever at this distance → working, not enough data to compare', async () => {
+      (prisma.workoutSession.findMany as jest.Mock).mockResolvedValue(
+        cardioSessions([{ distanceMeters: 400, durationSecs: 90 }])
+      );
+
+      const result = await getCardioProgressionSuggestion('user-1', 'Sprint Intervals');
+
+      expect(result!.readyForProgression).toBe(false);
+      expect(result!.reasonKey).toBe('pace_working');
+    });
   });
 });
 

@@ -1,11 +1,19 @@
 import request from 'supertest';
 
 jest.mock('../../src/services/chat.service');
+jest.mock('../../src/lib/prisma');
 import * as chatService from '../../src/services/chat.service';
+import { prisma } from '../../src/lib/prisma';
 import app from '../../src/app';
 import { authHeader, USER_A_ID } from '../utils/testHelpers';
 
 const validMessages = [{ role: 'user', text: 'I want to build muscle, 4 days a week.' }];
+
+beforeEach(() => {
+  // Default: METRIC, same as User.unitSystem's DB default — individual
+  // tests override this to assert the IMPERIAL path.
+  (prisma.user.findUnique as jest.Mock).mockResolvedValue({ unitSystem: 'METRIC' });
+});
 
 describe('POST /api/chat/workout-plan', () => {
   it('positive: returns a conversational reply while still gathering info', async () => {
@@ -22,7 +30,39 @@ describe('POST /api/chat/workout-plan', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.plan).toBeNull();
     expect(res.body.data.message).toContain('equipment');
-    expect(chatService.generateWorkoutPlanReply).toHaveBeenCalledWith(validMessages);
+    expect(chatService.generateWorkoutPlanReply).toHaveBeenCalledWith(validMessages, 'METRIC');
+  });
+
+  it("positive: passes the caller's IMPERIAL unit preference through to the service", async () => {
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({ unitSystem: 'IMPERIAL' });
+    (chatService.generateWorkoutPlanReply as jest.Mock).mockResolvedValue({
+      message: 'Great — what equipment do you have access to?',
+      plan: null,
+    });
+
+    const res = await request(app)
+      .post('/api/chat/workout-plan')
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ messages: validMessages });
+
+    expect(res.status).toBe(200);
+    expect(chatService.generateWorkoutPlanReply).toHaveBeenCalledWith(validMessages, 'IMPERIAL');
+  });
+
+  it('negative: falls back to METRIC if the user record is somehow missing', async () => {
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
+    (chatService.generateWorkoutPlanReply as jest.Mock).mockResolvedValue({
+      message: 'Great — what equipment do you have access to?',
+      plan: null,
+    });
+
+    const res = await request(app)
+      .post('/api/chat/workout-plan')
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ messages: validMessages });
+
+    expect(res.status).toBe(200);
+    expect(chatService.generateWorkoutPlanReply).toHaveBeenCalledWith(validMessages, 'METRIC');
   });
 
   it('positive: returns a drafted plan once the assistant has enough information', async () => {

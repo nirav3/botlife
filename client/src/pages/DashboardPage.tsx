@@ -7,7 +7,8 @@ import { weightApi } from '@/api/weight';
 import { workoutsApi } from '@/api/workouts';
 import { progressionApi } from '@/api/progression';
 import { plansApi } from '@/api/plans';
-import { formatProgressionReason } from '@/lib/progressionReason';
+import { formatProgressionReason, formatCardioProgressionReason, isCardioProgressionSuggestion } from '@/lib/progressionReason';
+import { formatDuration } from '@/lib/duration';
 import { StatCard } from '@/components/ui/StatCard';
 import { Card, CardHeader, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -142,18 +143,35 @@ export default function DashboardPage() {
             </h2>
           </CardHeader>
           <CardBody className="p-0">
-            {progression?.ready.map((s) => (
-              <div key={s.exerciseName} className="flex items-center justify-between px-6 py-3 border-b last:border-b-0 border-line">
-                <div>
-                  <p className="text-sm font-semibold text-ink">{s.exerciseName}</p>
-                  <p className="text-xs text-muted">{formatProgressionReason(s.reasonKey, s.reasonParams, units)}</p>
+            {progression?.ready.map((s) =>
+              isCardioProgressionSuggestion(s) ? (
+                <div key={s.exerciseName} className="flex items-center justify-between px-6 py-3 border-b last:border-b-0 border-line">
+                  <div>
+                    <p className="text-sm font-semibold text-ink">{s.exerciseName}</p>
+                    <p className="text-xs text-muted">{formatCardioProgressionReason(s.reasonKey, s.reasonParams, units)}</p>
+                  </div>
+                  <div className="text-right shrink-0 ml-4">
+                    <p className="text-xs text-muted line-through">{units.formatDistance(s.currentDistanceMeters)}</p>
+                    <p className="text-sm font-bold text-accent-violet">
+                      {s.progressionType === 'distance'
+                        ? units.formatDistance(s.suggestedDistanceMeters)
+                        : formatDuration(s.suggestedDurationSecs ?? s.currentDurationSecs)}
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right shrink-0 ml-4">
-                  <p className="text-xs text-muted line-through">{units.formatWeight(s.currentWeightKg)}</p>
-                  <p className="text-sm font-bold text-accent-violet">{units.formatWeight(s.suggestedWeightKg)}</p>
+              ) : (
+                <div key={s.exerciseName} className="flex items-center justify-between px-6 py-3 border-b last:border-b-0 border-line">
+                  <div>
+                    <p className="text-sm font-semibold text-ink">{s.exerciseName}</p>
+                    <p className="text-xs text-muted">{formatProgressionReason(s.reasonKey, s.reasonParams, units)}</p>
+                  </div>
+                  <div className="text-right shrink-0 ml-4">
+                    <p className="text-xs text-muted line-through">{units.formatWeight(s.currentWeightKg)}</p>
+                    <p className="text-sm font-bold text-accent-violet">{units.formatWeight(s.suggestedWeightKg)}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            )}
           </CardBody>
         </Card>
       )}

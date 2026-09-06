@@ -2,9 +2,10 @@ import { useState, useRef, useEffect, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import axios from 'axios';
-import { Sparkles, Send } from 'lucide-react';
+import { Sparkles, Send, RotateCcw } from 'lucide-react';
 import { chatApi, type ChatTurn } from '@/api/chat';
 import type { ImportedPlan } from '@/lib/planImport';
+import { loadStoredChatMessages, saveStoredChatMessages, clearStoredChatMessages } from '@/lib/chatPlanStorage';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import toast from 'react-hot-toast';
@@ -25,14 +26,26 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 
 export default function ChatPlanPage() {
   const navigate = useNavigate();
-  const [messages, setMessages] = useState<DisplayMessage[]>([]);
+  // Restored from sessionStorage when present — so navigating away to
+  // review a drafted plan (Plan Builder) and hitting Cancel there doesn't
+  // throw the whole conversation away. See lib/chatPlanStorage.ts.
+  const [messages, setMessages] = useState<DisplayMessage[]>(() => loadStoredChatMessages<DisplayMessage>() ?? []);
   const [input, setInput] = useState('');
-  const nextId = useRef(0);
+  const nextId = useRef(Math.max(0, ...messages.map((m) => m.id + 1)));
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  useEffect(() => {
+    saveStoredChatMessages(messages);
+  }, [messages]);
+
+  const startOver = () => {
+    clearStoredChatMessages();
+    setMessages([]);
+  };
 
   const sendMutation = useMutation({
     mutationFn: (history: ChatTurn[]) => chatApi.sendWorkoutPlanMessage(history),
@@ -57,13 +70,20 @@ export default function ChatPlanPage() {
 
   return (
     <div className="p-6 max-w-2xl mx-auto space-y-4">
-      <div>
-        <button onClick={() => navigate('/plans')} className="text-sm text-muted hover:text-ink mb-1">
-          ← Back to plans
-        </button>
-        <h1 className="text-2xl font-bold text-ink flex items-center gap-2">
-          <Sparkles className="w-6 h-6 text-accent-violet" /> Create a Plan with AI
-        </h1>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <button onClick={() => navigate('/plans')} className="text-sm text-muted hover:text-ink mb-1">
+            ← Back to plans
+          </button>
+          <h1 className="text-2xl font-bold text-ink flex items-center gap-2">
+            <Sparkles className="w-6 h-6 text-accent-violet" /> Create a Plan with AI
+          </h1>
+        </div>
+        {messages.length > 0 && (
+          <Button variant="ghost" size="sm" onClick={startOver} title="Clear this conversation and start fresh">
+            <RotateCcw className="w-3.5 h-3.5" /> New chat
+          </Button>
+        )}
       </div>
 
       <Card>
@@ -89,7 +109,10 @@ export default function ChatPlanPage() {
                       size="sm"
                       onClick={() => {
                         toast.success(`"${m.plan!.name}" is ready — review before saving`);
-                        navigate('/plans/new', { state: { importedPlan: m.plan } });
+                        // fromAiChat flags this for PlanBuilderPage — Cancel there
+                        // should return here (not the plans list), and the
+                        // conversation is still in sessionStorage waiting for it.
+                        navigate('/plans/new', { state: { importedPlan: m.plan, fromAiChat: true } });
                       }}
                     >
                       Review &amp; save plan

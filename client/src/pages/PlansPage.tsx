@@ -1,9 +1,11 @@
 import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Calendar, Timer, Play, ClipboardList, Search, Upload, Sparkles } from 'lucide-react';
+import { Calendar, Timer, Play, ClipboardList, Search, Upload, Sparkles, Check } from 'lucide-react';
 import { plansApi } from '@/api/plans';
 import { useAuth } from '@/hooks/useAuth';
+import { useUnits } from '@/hooks/useUnits';
+import { formatDuration } from '@/lib/duration';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { ImportPlanHelpModal } from '@/components/ImportPlanHelpModal';
@@ -26,13 +28,18 @@ const goalColour: Record<string, string> = {
 };
 
 // ─── Plan catalog card ────────────────────────────────────────────────────────
-function PlanCard({ plan, onSelect }: { plan: WorkoutPlanSummary; onSelect: () => void }) {
+function PlanCard({ plan, onSelect, onActivate }: { plan: WorkoutPlanSummary; onSelect: () => void; onActivate?: () => void }) {
   return (
     <Card className="hover:shadow-md transition-shadow cursor-pointer" >
       <CardBody className="space-y-3">
         <div className="flex items-start justify-between gap-3">
           <h2 className="font-bold text-ink text-lg leading-tight">{plan.name}</h2>
           <div className="flex flex-col gap-1 items-end shrink-0">
+            {plan.isActive && (
+              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent-lime/15 text-accent-lime">
+                Active
+              </span>
+            )}
             {plan.ownerId && (
               <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent-violet/15 text-accent-violet">
                 Mine
@@ -60,7 +67,18 @@ function PlanCard({ plan, onSelect }: { plan: WorkoutPlanSummary; onSelect: () =
             <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> {plan.daysPerWeek}×/week</span>
             <span className="flex items-center gap-1"><Timer className="w-3.5 h-3.5" /> ~{plan.estimatedMinutes} min</span>
           </div>
-          <Button size="sm" onClick={onSelect}>View plan</Button>
+          <div className="flex items-center gap-2">
+            {onActivate && (
+              <Button
+                size="sm"
+                variant={plan.isActive ? 'secondary' : 'primary'}
+                onClick={onActivate}
+              >
+                <Check className="w-4 h-4" /> {plan.isActive ? 'Active plan' : 'Make active'}
+              </Button>
+            )}
+            <Button size="sm" onClick={onSelect}>View plan</Button>
+          </div>
         </div>
       </CardBody>
     </Card>
@@ -72,6 +90,7 @@ function PlanDetail({ planId, onClose }: { planId: string; onClose: () => void }
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user } = useAuth();
+  const units = useUnits();
   const [selectedDay, setSelectedDay] = useState<PlanDay | null>(null);
 
   const { data: plan, isLoading } = useQuery({
@@ -194,23 +213,35 @@ function PlanDetail({ planId, onClose }: { planId: string; onClose: () => void }
                   )}
                 </div>
               </CardHeader>
-              <CardBody className="p-0">
-                <div className="grid grid-cols-3 text-xs text-muted uppercase tracking-wide px-6 py-2 bg-surface-2 border-b border-line">
-                  <span>Set</span>
-                  <span>Target reps</span>
-                  <span>Type</span>
-                </div>
-                {ex.sets.map((s) => (
-                  <div
-                    key={s.setNumber}
-                    className={`grid grid-cols-3 px-6 py-2.5 text-sm border-b last:border-b-0 border-line ${s.isWarmup ? 'bg-accent-coral/10' : ''}`}
-                  >
-                    <span className="text-muted">{s.isWarmup ? 'W' : s.setNumber}</span>
-                    <span className="font-medium text-ink">{s.targetReps}</span>
-                    <span className="text-xs text-muted">{s.isWarmup ? 'Warmup' : 'Working'}</span>
+              {ex.exerciseType === 'CARDIO' ? (
+                // Just how far and how long — no Set/Type table for cardio.
+                <CardBody className="pt-0">
+                  <p className="text-sm text-ink font-medium">
+                    {[
+                      ex.sets[0]?.targetDistanceMeters ? units.formatDistance(ex.sets[0].targetDistanceMeters) : null,
+                      ex.sets[0]?.targetDurationSecs ? formatDuration(ex.sets[0].targetDurationSecs) : null,
+                    ].filter(Boolean).join(' · ') || 'No target set'}
+                  </p>
+                </CardBody>
+              ) : (
+                <CardBody className="p-0">
+                  <div className="grid grid-cols-3 text-xs text-muted uppercase tracking-wide px-6 py-2 bg-surface-2 border-b border-line">
+                    <span>Set</span>
+                    <span>Target reps</span>
+                    <span>Type</span>
                   </div>
-                ))}
-              </CardBody>
+                  {ex.sets.map((s) => (
+                    <div
+                      key={s.setNumber}
+                      className={`grid grid-cols-3 px-6 py-2.5 text-sm border-b last:border-b-0 border-line ${s.isWarmup ? 'bg-accent-coral/10' : ''}`}
+                    >
+                      <span className="text-muted">{s.isWarmup ? 'W' : s.setNumber}</span>
+                      <span className="font-medium text-ink">{s.targetReps}</span>
+                      <span className="text-xs text-muted">{s.isWarmup ? 'Warmup' : 'Working'}</span>
+                    </div>
+                  ))}
+                </CardBody>
+              )}
             </Card>
           ))}
 
@@ -237,6 +268,7 @@ export default function PlansPage() {
   const [filterGoal, setFilterGoal] = useState<string>('All');
   const [showImportHelp, setShowImportHelp] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const qc = useQueryClient();
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -255,6 +287,17 @@ export default function PlansPage() {
   const { data: plans, isLoading } = useQuery({
     queryKey: ['plans'],
     queryFn: plansApi.list,
+  });
+
+  const activePlanMutation = useMutation<{ activePlanId: string | null }, Error, WorkoutPlanSummary>({
+    mutationFn: (plan: WorkoutPlanSummary) =>
+      plan.isActive ? plansApi.clearActive(plan.id) : plansApi.setActive(plan.id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['plans'] });
+      qc.invalidateQueries({ queryKey: ['next-workout'] });
+      toast.success('Active plan updated');
+    },
+    onError: () => toast.error('Failed to update active plan'),
   });
 
   const matchesFilters = (p: WorkoutPlanSummary) => {
@@ -358,7 +401,12 @@ export default function PlansPage() {
           <h2 className="font-semibold text-ink">My Plans</h2>
           <div className="grid md:grid-cols-2 gap-4">
             {myPlans.map((plan) => (
-              <PlanCard key={plan.id} plan={plan} onSelect={() => setSelectedPlanId(plan.id)} />
+              <PlanCard
+                key={plan.id}
+                plan={plan}
+                onSelect={() => setSelectedPlanId(plan.id)}
+                onActivate={() => activePlanMutation.mutate(plan)}
+              />
             ))}
           </div>
         </div>

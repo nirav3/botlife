@@ -15,6 +15,29 @@ import type { ExerciseCatalogEntry } from '@/types';
 
 export type Sex = 'MALE' | 'FEMALE';
 
+// Keyword fallback for "does this look like cardio" when there's no catalog
+// match yet (e.g. the user is still typing a custom exercise name) — same
+// catalog-first/keyword-fallback pattern as isBodyweightExercise/
+// isDumbbellExercise below. Only used to pick a sensible default for the
+// Strength/Cardio toggle in the add-exercise UI; the source of truth once an
+// exercise log/plan exercise exists is its own stored exerciseType field.
+// Deliberately excludes bare "row" — "Barbell Row"/"Dumbbell Row"/"Cable Row"
+// are strength exercises; only the gerund/machine forms below are cardio.
+const CARDIO_EXERCISE_KEYWORDS = [
+  'run', 'jog', 'bike', 'cycle', 'cycling', 'spin', 'rowing', 'row erg', 'erg',
+  'swim', 'elliptical', 'stair', 'walk', 'jump rope', 'treadmill',
+];
+
+export function isCardioExercise(
+  exerciseName?: string | null,
+  catalogEntry?: ExerciseCatalogEntry | null
+): boolean {
+  if (catalogEntry) return catalogEntry.exerciseType === 'CARDIO';
+  if (!exerciseName) return false;
+  const name = exerciseName.toLowerCase();
+  return CARDIO_EXERCISE_KEYWORDS.some((kw) => name.includes(kw));
+}
+
 // Large, multi-joint compound lifts vs. smaller isolation/stabilizer work.
 // muscleGroup is a free-text field everywhere it's entered (Plan Builder's
 // input, the AI chat schema, custom plans) — there's no enum constraining it

@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { WorkoutSession, ExerciseLog, ExerciseSet, Paginated } from '@/types';
+import type { WorkoutSession, ExerciseLog, ExerciseSet, ExerciseType, Paginated } from '@/types';
 
 export const workoutsApi = {
   // Sessions
@@ -21,7 +21,7 @@ export const workoutsApi = {
   // Exercises
   addExercise: (
     sessionId: string,
-    data: { exerciseName: string; muscleGroup?: string; orderIndex?: number; notes?: string }
+    data: { exerciseName: string; muscleGroup?: string; exerciseType?: ExerciseType; orderIndex?: number; notes?: string }
   ) =>
     apiClient
       .post<{ data: ExerciseLog }>(`/workouts/${sessionId}/exercises`, data)
@@ -36,7 +36,7 @@ export const workoutsApi = {
   addSet: (
     sessionId: string,
     exerciseLogId: string,
-    data: { setNumber: number; weightKg?: number; reps?: number; rpe?: number; isWarmup?: boolean }
+    data: { setNumber: number; weightKg?: number; reps?: number; durationSecs?: number; distanceMeters?: number; rpe?: number; isWarmup?: boolean }
   ) =>
     apiClient
       .post<{ data: ExerciseSet }>(`/workouts/${sessionId}/exercises/${exerciseLogId}/sets`, data)
@@ -46,7 +46,7 @@ export const workoutsApi = {
     sessionId: string,
     exerciseLogId: string,
     setId: string,
-    data: { weightKg?: number; reps?: number; rpe?: number }
+    data: { weightKg?: number; reps?: number; durationSecs?: number; distanceMeters?: number; rpe?: number }
   ) =>
     apiClient
       .patch<{ data: ExerciseSet }>(

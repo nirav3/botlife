@@ -52,6 +52,7 @@ router.post(
   [
     body('exerciseName').trim().notEmpty().withMessage('Exercise name is required'),
     body('muscleGroup').optional().isString().trim(),
+    body('exerciseType').optional().isIn(['STRENGTH', 'CARDIO']),
     body('orderIndex').optional().isInt({ min: 0 }),
     body('notes').optional().isString().trim(),
   ],
@@ -71,6 +72,7 @@ router.post(
     body('weightKg').optional().isFloat({ min: 0 }),
     body('reps').optional().isInt({ min: 0 }),
     body('durationSecs').optional().isInt({ min: 0 }),
+    body('distanceMeters').optional().isFloat({ min: 0 }),
     body('rpe').optional().isFloat({ min: 1, max: 10 }),
     body('isWarmup').optional().isBoolean(),
   ],
@@ -84,6 +86,7 @@ router.patch(
     body('weightKg').optional().isFloat({ min: 0 }),
     body('reps').optional().isInt({ min: 0 }),
     body('durationSecs').optional().isInt({ min: 0 }),
+    body('distanceMeters').optional().isFloat({ min: 0 }),
     body('rpe').optional().isFloat({ min: 1, max: 10 }),
   ],
   validate,

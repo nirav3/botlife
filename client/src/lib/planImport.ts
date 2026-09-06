@@ -2,7 +2,10 @@ import { load as loadYaml } from 'js-yaml';
 
 export interface ImportedSet {
   setNumber: number;
-  targetReps: string;
+  /** Required for a STRENGTH exercise's set; a CARDIO set targets duration/distance instead. */
+  targetReps?: string;
+  targetDurationSecs?: number;
+  targetDistanceMeters?: number;
   rpe?: number;
   isWarmup: boolean;
 }
@@ -10,6 +13,7 @@ export interface ImportedSet {
 export interface ImportedExercise {
   name: string;
   muscleGroup: string;
+  exerciseType?: 'STRENGTH' | 'CARDIO';
   notes?: string;
   sets: ImportedSet[];
 }
@@ -68,15 +72,20 @@ export function parsePlanFile(text: string, filename: string): ImportedPlan {
         const s = (setRaw ?? {}) as Record<string, unknown>;
         return {
           setNumber: typeof s.setNumber === 'number' ? s.setNumber : setIdx + 1,
-          targetReps: s.targetReps != null ? String(s.targetReps) : '',
+          targetReps: s.targetReps != null ? String(s.targetReps) : undefined,
+          targetDurationSecs: typeof s.targetDurationSecs === 'number' ? s.targetDurationSecs : undefined,
+          targetDistanceMeters: typeof s.targetDistanceMeters === 'number' ? s.targetDistanceMeters : undefined,
           rpe: typeof s.rpe === 'number' ? s.rpe : undefined,
           isWarmup: !!s.isWarmup,
         };
       });
 
+      const exerciseType = ex.exerciseType === 'CARDIO' ? 'CARDIO' as const : undefined;
+
       return {
         name: typeof ex.name === 'string' ? ex.name : '',
         muscleGroup: typeof ex.muscleGroup === 'string' ? ex.muscleGroup : '',
+        exerciseType,
         notes: typeof ex.notes === 'string' ? ex.notes : undefined,
         sets,
       };

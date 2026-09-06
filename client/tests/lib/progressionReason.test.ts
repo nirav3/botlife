@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { formatProgressionReason } from '@/lib/progressionReason';
-import type { ProgressionReasonParams } from '@/types';
+import { formatProgressionReason, formatCardioProgressionReason, isCardioProgressionSuggestion } from '@/lib/progressionReason';
+import type { ProgressionReasonParams, CardioProgressionReasonParams, AnyProgressionSuggestion } from '@/types';
 import { useUnits } from '@/hooks/useUnits';
 
 // formatProgressionReason takes `units` (the return value of useUnits) as a
@@ -8,6 +8,7 @@ import { useUnits } from '@/hooks/useUnits';
 // directly with hand-built kg/lb helpers instead of rendering a component.
 function unitsFor(isImperial: boolean): ReturnType<typeof useUnits> {
   const KG_TO_LB = 2.20462;
+  const METERS_TO_MILES = 1 / 1609.344;
   return {
     weightUnit: isImperial ? 'lb' : 'kg',
     isImperial,
@@ -30,6 +31,15 @@ function unitsFor(isImperial: boolean): ReturnType<typeof useUnits> {
     heightUnit: 'cm',
     cmToDisplay: (cm: number) => cm,
     displayToCm: (v: number) => v,
+    distanceUnit: isImperial ? 'mi' : 'km',
+    metersToDisplay: (m: number) => (isImperial ? m * METERS_TO_MILES : m / 1000),
+    displayToMeters: (v: number) => (isImperial ? v / METERS_TO_MILES : v * 1000),
+    formatDistance: (m: number, opts?: { decimals?: number }) => {
+      const d = opts?.decimals ?? 2;
+      const val = isImperial ? m * METERS_TO_MILES : m / 1000;
+      return `${val.toFixed(d)} ${isImperial ? 'mi' : 'km'}`;
+    },
+    parseDistanceInput: () => null,
   } as unknown as ReturnType<typeof useUnits>;
 }
 
@@ -79,5 +89,68 @@ describe('formatProgressionReason', () => {
         expect(text).not.toMatch(/\d+(\.\d+)?\s*kg\b/); // no leftover kg text for an lb user
       }
     }
+  });
+});
+
+const cardioParams: CardioProgressionReasonParams = {
+  currentDistanceMeters: 5000,
+  currentDurationSecs: 1800,
+  incrementMeters: 500,
+  incrementSecs: 30,
+  consecutiveSessions: 3,
+  sessionsNeeded: 2,
+};
+
+describe('formatCardioProgressionReason', () => {
+  it('positive: renders distance_ready in km for a metric user', () => {
+    const text = formatCardioProgressionReason('distance_ready', cardioParams, unitsFor(false));
+    expect(text).toContain('5.00 km');
+    expect(text).toContain('5.50 km'); // 5000m + 500m increment
+    expect(text).not.toMatch(/\bmi\b/);
+  });
+
+  it('positive: renders distance_ready in mi (not km) for an imperial user', () => {
+    const text = formatCardioProgressionReason('distance_ready', cardioParams, unitsFor(true));
+    expect(text).toContain('mi');
+    expect(text).not.toContain('km');
+  });
+
+  it('positive: pace_ready mentions a faster time than the current duration', () => {
+    const text = formatCardioProgressionReason('pace_ready', cardioParams, unitsFor(false));
+    // currentDurationSecs 1800 (30:00) minus incrementSecs 30 = 1770 (29:30)
+    expect(text).toContain('29:30');
+  });
+
+  it('positive: pace_working never mentions a specific distance/time target (not enough data yet)', () => {
+    const kmText = formatCardioProgressionReason('pace_working', cardioParams, unitsFor(false));
+    const miText = formatCardioProgressionReason('pace_working', cardioParams, unitsFor(true));
+    expect(kmText).toBe(miText);
+  });
+
+  it('negative: every reasonKey produces unit-converted, non-empty text for an imperial user', () => {
+    const keys: Array<Parameters<typeof formatCardioProgressionReason>[0]> = [
+      'distance_ready', 'distance_hold', 'distance_working',
+      'pace_ready', 'pace_hold', 'pace_working',
+    ];
+    const imperial = unitsFor(true);
+    for (const key of keys) {
+      const text = formatCardioProgressionReason(key, cardioParams, imperial);
+      expect(text.length).toBeGreaterThan(0);
+      expect(text).not.toMatch(/\bkm\b/); // no leftover km text for a mi user
+    }
+  });
+});
+
+describe('isCardioProgressionSuggestion', () => {
+  it('positive: distinguishes cardio from strength suggestions by progressionType', () => {
+    const strength = { progressionType: 'weight' } as AnyProgressionSuggestion;
+    const reps = { progressionType: 'reps' } as AnyProgressionSuggestion;
+    const distance = { progressionType: 'distance' } as AnyProgressionSuggestion;
+    const pace = { progressionType: 'pace' } as AnyProgressionSuggestion;
+
+    expect(isCardioProgressionSuggestion(strength)).toBe(false);
+    expect(isCardioProgressionSuggestion(reps)).toBe(false);
+    expect(isCardioProgressionSuggestion(distance)).toBe(true);
+    expect(isCardioProgressionSuggestion(pace)).toBe(true);
   });
 });

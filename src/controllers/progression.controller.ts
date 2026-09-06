@@ -2,8 +2,8 @@ import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from '../types';
 import {
   getAllProgressionSuggestions,
-  getProgressionSuggestion,
-  getExerciseHistory as fetchHistory,
+  getAnyProgressionSuggestion,
+  getAnyExerciseHistory,
 } from '../services/progression.service';
 
 export const getSuggestions = async (
@@ -44,7 +44,7 @@ export const getExerciseSuggestion = async (
       Array.isArray(req.params.exerciseName) ? req.params.exerciseName[0] : req.params.exerciseName
     );
 
-    const suggestion = await getProgressionSuggestion(userId, exerciseName);
+    const suggestion = await getAnyProgressionSuggestion(userId, exerciseName);
 
     if (!suggestion) {
       res.status(404).json({ error: `No history found for exercise: ${exerciseName}` });
@@ -69,7 +69,7 @@ export const getExerciseHistory = async (
     );
     const limit = parseInt((req.query.limit as string) || '10');
 
-    const history = await fetchHistory(userId, exerciseName, limit);
+    const history = await getAnyExerciseHistory(userId, exerciseName, limit);
 
     res.json({ data: history });
   } catch (err) {

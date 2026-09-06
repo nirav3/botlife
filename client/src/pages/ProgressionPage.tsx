@@ -7,10 +7,11 @@ import { format } from 'date-fns';
 import { TrendingUp, X } from 'lucide-react';
 import { progressionApi } from '@/api/progression';
 import { useUnits } from '@/hooks/useUnits';
-import { formatProgressionReason } from '@/lib/progressionReason';
+import { formatProgressionReason, formatCardioProgressionReason, isCardioProgressionSuggestion } from '@/lib/progressionReason';
+import { formatDuration } from '@/lib/duration';
 import { Card, CardHeader, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import type { ProgressionSuggestion } from '@/types';
+import type { ProgressionSuggestion, CardioProgressionSuggestion, ExerciseHistory, CardioExerciseHistory } from '@/types';
 
 export default function ProgressionPage() {
   const [selectedExercise, setSelectedExercise] = useState<string | null>(null);
@@ -27,8 +28,14 @@ export default function ProgressionPage() {
     enabled: !!selectedExercise,
   });
 
+  // The history shape depends on the selected exercise's own type — a
+  // cardio entry has distanceMeters, a strength one doesn't.
+  const isCardio = !!history?.length && 'distanceMeters' in history[0];
+  const cardioHistory = isCardio ? (history as CardioExerciseHistory[]) : undefined;
+  const strengthHistory = history && !isCardio ? (history as ExerciseHistory[]) : undefined;
+
   // Convert stored kg values to display unit for the chart
-  const chartData = [...(history ?? [])]
+  const chartData = [...(strengthHistory ?? [])]
     .reverse()
     .map((h) => ({
       date: format(new Date(h.sessionDate), 'MMM d'),
@@ -62,17 +69,27 @@ export default function ProgressionPage() {
         <div className="space-y-3">
           <h2 className="font-semibold text-accent-violet flex items-center gap-2">
             <span className="inline-block w-2 h-2 rounded-full bg-accent-violet" />
-            Ready to increase weight ({overview!.ready.length})
+            Ready to progress ({overview!.ready.length})
           </h2>
-          {overview!.ready.map((s) => (
-            <SuggestionCard
-              key={s.exerciseName}
-              suggestion={s}
-              units={units}
-              onSelect={setSelectedExercise}
-              selected={selectedExercise === s.exerciseName}
-            />
-          ))}
+          {overview!.ready.map((s) =>
+            isCardioProgressionSuggestion(s) ? (
+              <CardioSuggestionCard
+                key={s.exerciseName}
+                suggestion={s}
+                units={units}
+                onSelect={setSelectedExercise}
+                selected={selectedExercise === s.exerciseName}
+              />
+            ) : (
+              <SuggestionCard
+                key={s.exerciseName}
+                suggestion={s}
+                units={units}
+                onSelect={setSelectedExercise}
+                selected={selectedExercise === s.exerciseName}
+              />
+            )
+          )}
         </div>
       )}
 
@@ -83,19 +100,67 @@ export default function ProgressionPage() {
             <span className="inline-block w-2 h-2 rounded-full bg-muted" />
             In progress ({overview!.inProgress.length})
           </h2>
-          {overview!.inProgress.map((s) => (
-            <SuggestionCard
-              key={s.exerciseName}
-              suggestion={s}
-              units={units}
-              onSelect={setSelectedExercise}
-              selected={selectedExercise === s.exerciseName}
-            />
-          ))}
+          {overview!.inProgress.map((s) =>
+            isCardioProgressionSuggestion(s) ? (
+              <CardioSuggestionCard
+                key={s.exerciseName}
+                suggestion={s}
+                units={units}
+                onSelect={setSelectedExercise}
+                selected={selectedExercise === s.exerciseName}
+              />
+            ) : (
+              <SuggestionCard
+                key={s.exerciseName}
+                suggestion={s}
+                units={units}
+                onSelect={setSelectedExercise}
+                selected={selectedExercise === s.exerciseName}
+              />
+            )
+          )}
         </div>
       )}
 
-      {/* History chart for selected exercise */}
+      {/* Cardio history — a compact table (distance/time/pace) rather than a
+          chart; cardio's inherent session-to-session variability (route,
+          weather, effort) makes a line chart read as noisier than useful. */}
+      {selectedExercise && cardioHistory && cardioHistory.length > 0 && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold text-ink">{selectedExercise} — history</h2>
+              <button onClick={() => setSelectedExercise(null)} className="text-xs text-muted hover:text-ink flex items-center gap-1">
+                <X className="w-3.5 h-3.5" /> Close
+              </button>
+            </div>
+          </CardHeader>
+          <CardBody className="p-0">
+            <div className="grid grid-cols-4 text-xs text-muted uppercase tracking-wide px-6 py-2 bg-surface-2 border-b border-line">
+              <span>Date</span>
+              <span>Distance</span>
+              <span>Time</span>
+              <span>Pace</span>
+            </div>
+            {cardioHistory.map((h) => {
+              // paceSecPerKm from the API is always km-denominated (canonical,
+              // like everything else server-side) — recompute in the user's
+              // actual display unit rather than hardcoding "/km".
+              const paceSecs = h.durationSecs / units.metersToDisplay(h.distanceMeters);
+              return (
+                <div key={h.sessionDate} className="grid grid-cols-4 px-6 py-2.5 text-sm border-b last:border-0 border-line">
+                  <span className="text-muted">{format(new Date(h.sessionDate), 'MMM d')}</span>
+                  <span className="text-ink font-medium">{units.formatDistance(h.distanceMeters)}</span>
+                  <span className="text-ink font-medium">{formatDuration(h.durationSecs)}</span>
+                  <span className="text-muted">{formatDuration(paceSecs)}/{units.distanceUnit}</span>
+                </div>
+              );
+            })}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* History chart for a selected strength exercise */}
       {selectedExercise && chartData.length > 1 && (
         <Card>
           <CardHeader>
@@ -212,6 +277,72 @@ function SuggestionCard({
                 {s.suggestedReps && (
                   <p className="text-xs text-muted">aim {s.suggestedReps}+ reps</p>
                 )}
+              </div>
+            </>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => onSelect(s.exerciseName)}>
+            {selected ? 'Hide' : 'History'}
+          </Button>
+        </div>
+      </CardBody>
+    </Card>
+  );
+}
+
+function CardioSuggestionCard({
+  suggestion: s,
+  units,
+  onSelect,
+  selected,
+}: {
+  suggestion: CardioProgressionSuggestion;
+  units: ReturnType<typeof import('@/hooks/useUnits').useUnits>;
+  onSelect: (name: string) => void;
+  selected: boolean;
+}) {
+  const reasonDisplay = formatCardioProgressionReason(s.reasonKey, s.reasonParams, units);
+
+  return (
+    <Card className={selected ? 'ring-2 ring-accent-violet' : ''}>
+      <CardBody className="flex items-center justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <p className="font-semibold text-ink">{s.exerciseName}</p>
+            <span
+              className="text-xs bg-surface-2 text-muted px-2 py-0.5 rounded-full"
+              title={
+                s.progressionType === 'distance'
+                  ? 'This exercise progresses by going further — pace stays roughly the same'
+                  : 'This exercise progresses by getting faster — distance stays fixed'
+              }
+            >
+              {s.progressionType === 'distance' ? 'Distance progression' : 'Pace progression'}
+            </span>
+            {s.readyForProgression && (
+              <span className="text-xs bg-surface-2 text-accent-violet px-2 py-0.5 rounded-full font-medium">
+                {s.progressionType === 'distance' ? 'Go further now' : 'Push pace now'}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-muted mt-0.5">{reasonDisplay}</p>
+        </div>
+
+        <div className="flex items-center gap-6 shrink-0">
+          <div className="text-center">
+            <p className="text-xs text-muted">Current</p>
+            <p className="text-lg font-bold text-ink">{units.formatDistance(s.currentDistanceMeters)}</p>
+            <p className="text-xs text-muted">{formatDuration(s.currentDurationSecs)}</p>
+          </div>
+          {s.readyForProgression && (
+            <>
+              <span className="text-accent-violet text-xl">→</span>
+              <div className="text-center">
+                <p className="text-xs text-muted">Suggested</p>
+                <p className="text-lg font-bold text-accent-violet">
+                  {s.progressionType === 'distance'
+                    ? units.formatDistance(s.suggestedDistanceMeters)
+                    : formatDuration(s.suggestedDurationSecs ?? s.currentDurationSecs)}
+                </p>
               </div>
             </>
           )}

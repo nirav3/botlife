@@ -10,14 +10,16 @@ import { weightApi } from '@/api/weight';
 import { exercisesApi } from '@/api/exercises';
 import { useUnits } from '@/hooks/useUnits';
 import { useAuth } from '@/hooks/useAuth';
-import { getDefaultStartingWeightKg, isBodyweightExercise, isDumbbellExercise } from '@/lib/defaultWeight';
+import { getDefaultStartingWeightKg, isBodyweightExercise, isDumbbellExercise, isCardioExercise } from '@/lib/defaultWeight';
 import { rampFallbackWeightsKg } from '@/lib/perSetRamp';
 import { buildExerciseCatalogIndex, lookupExerciseCatalog } from '@/lib/exerciseCatalog';
+import { formatDuration, parseDurationInput } from '@/lib/duration';
+import { isCardioProgressionSuggestion } from '@/lib/progressionReason';
 import { Card, CardHeader, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
-import type { ExerciseLog, ExerciseSetWithTarget, ProgressionSuggestion, ExerciseCatalogEntry } from '@/types';
+import type { ExerciseLog, ExerciseSetWithTarget, ProgressionSuggestion, CardioProgressionSuggestion, ExerciseCatalogEntry, ExerciseType } from '@/types';
 import toast from 'react-hot-toast';
 
 function extractErrorMessage(err: unknown, fallback: string): string {
@@ -32,7 +34,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 interface EditableCellProps {
   value: string;
   placeholder: string;
-  inputType?: 'number';
+  inputType?: 'number' | 'text';
   step?: string;
   onSave: (raw: string) => void;
   className?: string;
@@ -168,6 +170,47 @@ function ProgressionBadge({
   );
 }
 
+// ─── Cardio progression badge for an exercise ─────────────────────────────────
+function CardioProgressionBadge({
+  suggestion,
+  units,
+}: {
+  suggestion: CardioProgressionSuggestion | undefined;
+  units: ReturnType<typeof useUnits>;
+}) {
+  if (!suggestion) return null;
+
+  const styleHint = (
+    <span
+      className="text-[10px] text-muted normal-case"
+      title={
+        suggestion.progressionType === 'distance'
+          ? "You've held pace — aim to go a bit further next time"
+          : "Distance is holding steady — aim to finish a bit faster"
+      }
+    >
+      {suggestion.progressionType === 'distance' ? 'distance focus' : 'pace focus'}
+    </span>
+  );
+
+  if (suggestion.readyForProgression) {
+    const target = suggestion.progressionType === 'distance'
+      ? units.formatDistance(suggestion.suggestedDistanceMeters)
+      : formatDuration(suggestion.suggestedDurationSecs ?? suggestion.currentDurationSecs);
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs bg-surface-2 text-accent-violet border border-line px-2 py-0.5 rounded-full font-medium">
+        <Rocket className="w-3 h-3" /> Try {target} today {styleHint}
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs bg-surface-2 text-muted border border-line px-2 py-0.5 rounded-full">
+      Last: {units.formatDistance(suggestion.currentDistanceMeters)} in {formatDuration(suggestion.currentDurationSecs)} {styleHint}
+    </span>
+  );
+}
+
 // ─── Exercise card with inline-editable sets ──────────────────────────────────
 function ExerciseCard({
   log,
@@ -183,20 +226,40 @@ function ExerciseCard({
 }) {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const isCardio = log.exerciseType === 'CARDIO';
   const [addSetModal, setAddSetModal] = useState(false);
   const [setWeightDisplay, setSetWeightDisplay] = useState('');
   const [setReps, setSetReps] = useState('');
   const [setRpe, setSetRpe] = useState('');
   const [isWarmup, setIsWarmup] = useState(false);
 
-  // Lazily fetch progression suggestion for this exercise
-  const { data: suggestion } = useQuery({
+  // Cardio is a single "how far / how long" entry per exercise, not a table
+  // of sets — no set numbers, no +Set, no weight/reps/RPE. Draft state for
+  // the two always-visible inputs, synced from the (at most one) underlying
+  // ExerciseSet and saved on blur; see the isCardio branch below.
+  const cardioSet = log.sets[0] as ExerciseSetWithTarget | undefined;
+  const [distanceDraft, setDistanceDraft] = useState('');
+  const [durationDraft, setDurationDraft] = useState('');
+  useEffect(() => {
+    setDistanceDraft(cardioSet?.distanceMeters != null ? String(units.metersToDisplay(cardioSet.distanceMeters)) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardioSet?.distanceMeters]);
+  useEffect(() => {
+    setDurationDraft(cardioSet?.durationSecs != null ? formatDuration(cardioSet.durationSecs) : '');
+  }, [cardioSet?.durationSecs]);
+
+  // Lazily fetch progression suggestion for this exercise — the response
+  // shape depends on the exercise's own type (weight/reps vs distance/pace),
+  // so split into the two narrowed variants each branch below actually uses.
+  const { data: anySuggestion } = useQuery({
     queryKey: ['progression-exercise', log.exerciseName],
     queryFn: () => progressionApi.forExercise(log.exerciseName),
     // Don't error-toast on 404 (no history yet)
     retry: false,
     throwOnError: false,
   });
+  const cardioSuggestion = anySuggestion && isCardioProgressionSuggestion(anySuggestion) ? anySuggestion : undefined;
+  const suggestion = anySuggestion && !isCardioProgressionSuggestion(anySuggestion) ? anySuggestion : undefined;
 
   // Only needed as an input to the no-history fallback estimate below —
   // cheap to fetch, and React Query dedupes this against the same call
@@ -215,7 +278,7 @@ function ExerciseCard({
   const catalogEntry: ExerciseCatalogEntry | null = lookupExerciseCatalog(catalogIndex, log.exerciseName);
 
   const updateSetMutation = useMutation({
-    mutationFn: ({ setId, data }: { setId: string; data: { weightKg?: number; reps?: number } }) =>
+    mutationFn: ({ setId, data }: { setId: string; data: { weightKg?: number; reps?: number; durationSecs?: number; distanceMeters?: number } }) =>
       workoutsApi.updateSet(sessionId, log.id, setId, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['workout', sessionId] }),
     onError: () => toast.error('Failed to save'),
@@ -271,9 +334,119 @@ function ExerciseCard({
     updateSetMutation.mutate({ setId, data: { reps } });
   };
 
+  // Cardio's single entry — creates the one ExerciseSet on first save,
+  // updates it after that. Distance/duration save independently of each
+  // other (blurring one field shouldn't require the other to be filled).
+  const saveCardioMutation = useMutation({
+    mutationFn: (data: { durationSecs?: number; distanceMeters?: number }) =>
+      cardioSet
+        ? workoutsApi.updateSet(sessionId, log.id, cardioSet.id, data)
+        : workoutsApi.addSet(sessionId, log.id, { setNumber: 1, ...data }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['workout', sessionId] }),
+    onError: () => toast.error('Failed to save'),
+  });
+
+  const handleDurationSave = (raw: string) => {
+    const durationSecs = parseDurationInput(raw);
+    if (durationSecs === null) return;
+    saveCardioMutation.mutate({ durationSecs });
+  };
+
+  const handleDistanceSave = (raw: string) => {
+    const distanceMeters = units.parseDistanceInput(raw);
+    if (distanceMeters === null) return;
+    saveCardioMutation.mutate({ distanceMeters });
+  };
+
   const setsWithTargets = log.sets as ExerciseSetWithTarget[];
+  const hasStarted = log.sets.some((s) => s.weightKg != null || s.reps != null || s.durationSecs != null || s.distanceMeters != null);
+
+  // Cardio is intentionally NOT the strength table (no sets, no weight/reps,
+  // no RPE, no progression badge — none of that has a meaningful cardio
+  // equivalent here). Just how far and how long, as one entry per exercise.
+  if (isCardio) {
+    const target = cardioSet && (cardioSet.targetDurationSecs || cardioSet.targetDistanceMeters)
+      ? [
+          cardioSet.targetDurationSecs ? formatDuration(cardioSet.targetDurationSecs) : null,
+          cardioSet.targetDistanceMeters ? units.formatDistance(cardioSet.targetDistanceMeters) : null,
+        ].filter(Boolean).join(' · ')
+      : null;
+
+    // Placeholder fallback chain: plan target first, then the progression
+    // engine's suggestion (last time's distance/duration, or the bumped-up
+    // target once ready), then a generic hint.
+    const suggestedDistanceMeters = cardioSuggestion?.readyForProgression
+      ? cardioSuggestion.suggestedDistanceMeters
+      : cardioSuggestion?.currentDistanceMeters;
+    const suggestedDurationSecs = cardioSuggestion?.readyForProgression
+      ? cardioSuggestion.suggestedDurationSecs ?? cardioSuggestion.currentDurationSecs
+      : cardioSuggestion?.currentDurationSecs;
+
+    return (
+      <Card>
+        <CardHeader>
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="font-semibold text-ink">{log.exerciseName}</h2>
+              <span className="inline-flex items-center gap-1 text-xs bg-surface-2 text-muted border border-line px-2 py-0.5 rounded-full">
+                🏃 Cardio
+              </span>
+              <CardioProgressionBadge suggestion={cardioSuggestion} units={units} />
+            </div>
+            {!hasStarted && (
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={swapMutation.isPending}
+                onClick={() => swapMutation.mutate()}
+                title="Swap for a random alternative in the same category"
+              >
+                <Shuffle className="w-3.5 h-3.5" /> Swap
+              </Button>
+            )}
+          </div>
+          {log.notes && <p className="mt-2 text-xs text-muted italic">{log.notes}</p>}
+        </CardHeader>
+
+        <CardBody className="space-y-3">
+          {target && <p className="text-xs text-accent-violet font-medium">Plan target: {target}</p>}
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label={`Distance (${units.distanceUnit})`}
+              type="number"
+              step="0.01"
+              min="0"
+              value={distanceDraft}
+              onChange={(e) => setDistanceDraft(e.target.value)}
+              onBlur={() => handleDistanceSave(distanceDraft)}
+              placeholder={
+                cardioSet?.targetDistanceMeters
+                  ? String(units.metersToDisplay(cardioSet.targetDistanceMeters))
+                  : suggestedDistanceMeters
+                    ? String(units.metersToDisplay(suggestedDistanceMeters))
+                    : '5'
+              }
+            />
+            <Input
+              label="Time"
+              value={durationDraft}
+              onChange={(e) => setDurationDraft(e.target.value)}
+              onBlur={() => handleDurationSave(durationDraft)}
+              placeholder={
+                cardioSet?.targetDurationSecs
+                  ? formatDuration(cardioSet.targetDurationSecs)
+                  : suggestedDurationSecs
+                    ? formatDuration(suggestedDurationSecs)
+                    : '30:00'
+              }
+            />
+          </div>
+        </CardBody>
+      </Card>
+    );
+  }
+
   const hasTargets = setsWithTargets.some((s) => s.targetReps);
-  const hasStarted = log.sets.some((s) => s.weightKg != null || s.reps != null || s.durationSecs != null);
   const isBodyweight = isBodyweightExercise(log.exerciseName, catalogEntry);
   // Dumbbell weight is conventionally per dumbbell ("curling 20s" = 20 in
   // each hand), not a combined total — flagged here so the UI can label it
@@ -597,6 +770,7 @@ export default function WorkoutDetailPage() {
   const [addExModal, setAddExModal] = useState(false);
   const [exName, setExName] = useState('');
   const [muscleGroup, setMuscleGroup] = useState('');
+  const [exType, setExType] = useState<ExerciseType>('STRENGTH');
 
   const { data: session, isLoading } = useQuery({
     queryKey: ['workout', id],
@@ -609,13 +783,14 @@ export default function WorkoutDetailPage() {
       workoutsApi.addExercise(id!, {
         exerciseName: exName,
         muscleGroup: muscleGroup || undefined,
+        exerciseType: exType,
         orderIndex: session?.exerciseLogs.length ?? 0,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['workout', id] });
       toast.success('Exercise added');
       setAddExModal(false);
-      setExName(''); setMuscleGroup('');
+      setExName(''); setMuscleGroup(''); setExType('STRENGTH');
     },
     onError: () => toast.error('Failed to add exercise'),
   });
@@ -679,7 +854,39 @@ export default function WorkoutDetailPage() {
       {/* Add exercise modal */}
       <Modal open={addExModal} onClose={() => setAddExModal(false)} title="Add exercise">
         <form onSubmit={(e: FormEvent) => { e.preventDefault(); addExMutation.mutate(); }} className="space-y-4">
-          <Input label="Exercise name" value={exName} onChange={(e) => setExName(e.target.value)} placeholder="Bench Press" required autoFocus />
+          <Input
+            label="Exercise name"
+            value={exName}
+            onChange={(e) => {
+              const val = e.target.value;
+              setExName(val);
+              // Pre-select Cardio when the typed name matches a known cardio
+              // catalog entry (e.g. "Running") — the user can still override.
+              if (isCardioExercise(val)) setExType('CARDIO');
+            }}
+            placeholder="Bench Press"
+            required
+            autoFocus
+          />
+          <div className="flex items-center gap-1 text-xs">
+            {(['STRENGTH', 'CARDIO'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => {
+                  setExType(t);
+                  if (t === 'CARDIO' && !muscleGroup) setMuscleGroup('Cardio');
+                }}
+                className={`px-2.5 py-1 rounded-full border transition-colors ${
+                  exType === t
+                    ? 'bg-accent-violet/15 border-accent-violet text-accent-violet font-medium'
+                    : 'border-line text-muted hover:text-ink'
+                }`}
+              >
+                {t === 'STRENGTH' ? 'Strength' : 'Cardio'}
+              </button>
+            ))}
+          </div>
           <Input label="Muscle group (optional)" value={muscleGroup} onChange={(e) => setMuscleGroup(e.target.value)} placeholder="Chest" />
           <div className="flex gap-3 justify-end">
             <Button variant="secondary" type="button" onClick={() => setAddExModal(false)}>Cancel</Button>

@@ -5,8 +5,13 @@ const KG_TO_LB = 2.20462;
 const LB_TO_KG = 1 / KG_TO_LB;
 const KG_TO_LB_ROUND = 5; // nearest 5lb for progression suggestions
 const CM_TO_IN = 0.393701;
+const METERS_TO_MILES = 1 / 1609.344;
+const MILES_TO_METERS = 1609.344;
+const METERS_TO_KM = 1 / 1000;
+const KM_TO_METERS = 1000;
 
 export type WeightUnit = 'kg' | 'lb';
+export type DistanceUnit = 'km' | 'mi';
 
 export interface UnitHelpers {
   /** User's preferred weight unit label */
@@ -67,6 +72,27 @@ export interface UnitHelpers {
    * Returns null if the string is empty or invalid.
    */
   parseWeightInput: (raw: string) => number | null;
+
+  // ── Distance (cardio) — same canonical-storage/display-conversion pattern
+  // as the weight helpers above, but stored in meters instead of kg. ────────
+
+  /** User's preferred distance unit label */
+  distanceUnit: DistanceUnit;
+
+  /** Convert a stored-meters value to display value in the user's unit. */
+  metersToDisplay: (meters: number) => number;
+
+  /** Convert a display value (km or mi) back to meters for storage. */
+  displayToMeters: (value: number) => number;
+
+  /** Format a stored-meters value as a display string with unit label. */
+  formatDistance: (meters: number, opts?: { decimals?: number }) => string;
+
+  /**
+   * Parse a distance input string (in the user's display unit) to meters
+   * for storage. Returns null if the string is empty or invalid.
+   */
+  parseDistanceInput: (raw: string) => number | null;
 }
 
 export function useUnits(): UnitHelpers {
@@ -118,6 +144,30 @@ export function useUnits(): UnitHelpers {
     return displayToKg(val);
   };
 
+  // ── Distance ──────────────────────────────────────────────────────────────
+  const distanceUnit: DistanceUnit = isImperial ? 'mi' : 'km';
+
+  const metersToDisplay = (meters: number): number => {
+    const val = isImperial ? meters * METERS_TO_MILES : meters * METERS_TO_KM;
+    return Math.round(val * 100) / 100; // 2 decimal places
+  };
+
+  const displayToMeters = (value: number): number => {
+    const meters = isImperial ? value * MILES_TO_METERS : value * KM_TO_METERS;
+    return Math.round(meters); // whole meters
+  };
+
+  const formatDistance = (meters: number, { decimals = 2 }: { decimals?: number } = {}): string => {
+    const val = metersToDisplay(meters);
+    return `${val.toFixed(decimals)} ${distanceUnit}`;
+  };
+
+  const parseDistanceInput = (raw: string): number | null => {
+    const val = parseFloat(raw);
+    if (isNaN(val) || val <= 0) return null;
+    return displayToMeters(val);
+  };
+
   return {
     weightUnit,
     isImperial,
@@ -130,6 +180,11 @@ export function useUnits(): UnitHelpers {
     weightPlaceholder,
     weightInputStep,
     parseWeightInput,
+    distanceUnit,
+    metersToDisplay,
+    displayToMeters,
+    formatDistance,
+    parseDistanceInput,
   };
 }
 

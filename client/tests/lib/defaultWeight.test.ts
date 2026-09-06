@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getDefaultStartingWeightKg, isBodyweightExercise, isDumbbellExercise } from '@/lib/defaultWeight';
+import { getDefaultStartingWeightKg, isBodyweightExercise, isDumbbellExercise, isCardioExercise } from '@/lib/defaultWeight';
 import type { ExerciseCatalogEntry } from '@/types';
 
 function dobForAge(age: number): Date {
@@ -14,6 +14,7 @@ function catalogEntry(overrides: Partial<ExerciseCatalogEntry>): ExerciseCatalog
     name: 'Test Exercise',
     aliases: [],
     muscleGroup: 'Test',
+    exerciseType: 'STRENGTH',
     bodyRegion: 'UPPER',
     movementPattern: 'ISOLATION',
     equipment: 'OTHER',
@@ -376,5 +377,36 @@ describe('getDefaultStartingWeightKg: catalog movementPattern overrides the musc
       catalogEntry: entry,
     });
     expect(result).toBeCloseTo(80 * 0.2 * 1.0, 1);
+  });
+});
+
+describe('isCardioExercise', () => {
+  it.each(['Running', 'Outdoor Cycling', 'Treadmill Run', 'Rowing Machine', 'Swimming', 'Jump Rope'])(
+    'positive: %s is recognized as cardio via keyword fallback',
+    (name) => {
+      expect(isCardioExercise(name)).toBe(true);
+    }
+  );
+
+  it.each(['Bench Press', 'Barbell Row', 'Dumbbell Curl'])(
+    'negative: %s is not flagged as cardio',
+    (name) => {
+      expect(isCardioExercise(name)).toBe(false);
+    }
+  );
+
+  it('negative: no exercise name → false, not a crash', () => {
+    expect(isCardioExercise(null)).toBe(false);
+    expect(isCardioExercise(undefined)).toBe(false);
+  });
+
+  it('positive: a catalog CARDIO match wins over the keyword guess', () => {
+    const entry = catalogEntry({ exerciseType: 'CARDIO', movementPattern: null, equipment: null, loadConvention: null, progressionType: null });
+    expect(isCardioExercise('Some Custom Cardio Name', entry)).toBe(true);
+  });
+
+  it('negative: a catalog STRENGTH match wins even if the name looks cardio-ish', () => {
+    const entry = catalogEntry({ exerciseType: 'STRENGTH' });
+    expect(isCardioExercise('Row', entry)).toBe(false);
   });
 });

@@ -8,6 +8,12 @@ export const plansApi = {
   nextWorkout: () =>
     apiClient.get<{ data: NextWorkout | null }>('/plans/next-workout').then((r) => r.data.data),
 
+  setActive: (planId: string) =>
+    apiClient.put<{ data: { activePlanId: string } }>(`/plans/${planId}/active`).then((r) => r.data.data),
+
+  clearActive: (planId: string) =>
+    apiClient.delete<{ data: { activePlanId: null } }>(`/plans/${planId}/active`).then((r) => r.data.data),
+
   get: (planId: string) =>
     apiClient.get<{ data: WorkoutPlan }>(`/plans/${planId}`).then((r) => r.data.data),
 

@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/error.middleware';
 import { AuthenticatedRequest } from '../types';
+import { attachSetTargets } from '../services/planTargets.service';
 
 // ─── Helper: cast Express param (string | string[]) to string ────────────────
 function param(value: string | string[]): string {
@@ -21,7 +22,10 @@ function visibleToUser(userId: string) {
 // of redefining them.
 export interface PlanSetInput {
   setNumber: number;
-  targetReps: string;
+  /** Required for a STRENGTH exercise's set; omitted for a CARDIO set, which targets duration/distance instead. */
+  targetReps?: string;
+  targetDurationSecs?: number;
+  targetDistanceMeters?: number;
   rpe?: number;
   isWarmup?: boolean;
 }
@@ -29,6 +33,7 @@ export interface PlanSetInput {
 export interface PlanExerciseInput {
   name: string;
   muscleGroup: string;
+  exerciseType?: 'STRENGTH' | 'CARDIO';
   notes?: string;
   sets: PlanSetInput[];
 }
@@ -59,12 +64,15 @@ function daysToCreatePayload(days: PlanDayInput[]) {
       create: day.exercises.map((ex, exIndex) => ({
         name: ex.name,
         muscleGroup: ex.muscleGroup,
+        exerciseType: ex.exerciseType ?? 'STRENGTH',
         notes: ex.notes ?? null,
         orderIndex: exIndex,
         sets: {
           create: ex.sets.map((s) => ({
             setNumber: s.setNumber,
-            targetReps: s.targetReps,
+            targetReps: s.targetReps ?? null,
+            targetDurationSecs: s.targetDurationSecs ?? null,
+            targetDistanceMeters: s.targetDistanceMeters ?? null,
             rpe: s.rpe ?? null,
             isWarmup: s.isWarmup ?? false,
           })),
@@ -88,10 +96,7 @@ const planDetailInclude = {
   },
 };
 
-// ─── Next workout — the next unstarted day in whichever plan the user most
-// recently started a session from, so the dashboard can offer a one-click
-// "continue plan" shortcut instead of making them go back to Plans and pick
-// a day by hand every time. ─────────────────────────────────────────────────
+// ─── Next workout — continue the user's explicitly active plan. ─────────────
 export const getNextWorkout = async (
   req: AuthenticatedRequest,
   res: Response,
@@ -100,18 +105,19 @@ export const getNextWorkout = async (
   try {
     const userId = req.user!.id;
 
-    const lastPlanSession = await prisma.workoutSession.findFirst({
-      where: { userId, planId: { not: null } },
-      orderBy: { startedAt: 'desc' },
-    });
-
-    if (!lastPlanSession || !lastPlanSession.planId) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { activePlanId: true } });
+    if (!user?.activePlanId) {
       res.json({ data: null });
       return;
     }
 
+    const lastPlanSession = await prisma.workoutSession.findFirst({
+      where: { userId, planId: user.activePlanId },
+      orderBy: { startedAt: 'desc' },
+    });
+
     const plan = await prisma.workoutPlan.findFirst({
-      where: { id: lastPlanSession.planId, ...visibleToUser(userId) },
+      where: { id: user.activePlanId, ...visibleToUser(userId) },
       include: {
         days: {
           orderBy: { dayNumber: 'asc' },
@@ -127,7 +133,9 @@ export const getNextWorkout = async (
       return;
     }
 
-    const currentIndex = plan.days.findIndex((d) => d.dayNumber === lastPlanSession.dayNumber);
+    const currentIndex = lastPlanSession
+      ? plan.days.findIndex((d) => d.dayNumber === lastPlanSession.dayNumber)
+      : -1;
     const nextDay = currentIndex === -1 ? plan.days[0] : plan.days[(currentIndex + 1) % plan.days.length];
 
     res.json({
@@ -152,7 +160,9 @@ export const listPlans = async (
 ): Promise<void> => {
   try {
     const userId = req.user!.id;
-    const plans = await prisma.workoutPlan.findMany({
+    const [user, plans] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { activePlanId: true } }),
+      prisma.workoutPlan.findMany({
       where: visibleToUser(userId),
       select: {
         id: true,
@@ -166,8 +176,41 @@ export const listPlans = async (
         tags: true,
       },
       orderBy: { createdAt: 'asc' },
-    });
-    res.json({ data: plans });
+      }),
+    ]);
+    res.json({ data: plans.map((plan) => ({ ...plan, isActive: plan.id === user?.activePlanId })) });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ─── Set or clear the user's active plan (owned plans only) ─────────────────
+export const setActivePlan = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const planId = param(req.params.planId);
+    const plan = await prisma.workoutPlan.findFirst({ where: { id: planId, ownerId: userId } });
+    if (!plan) throw new AppError(404, `Plan not found: ${planId}`);
+
+    await prisma.user.update({ where: { id: userId }, data: { activePlanId: planId } });
+    res.json({ data: { activePlanId: planId } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const clearActivePlan = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    await prisma.user.update({ where: { id: req.user!.id }, data: { activePlanId: null } });
+    res.json({ data: { activePlanId: null } });
   } catch (err) {
     next(err);
   }
@@ -337,10 +380,13 @@ export const startPlanDay = async (
           create: planDay.exercises.map((ex, exIndex) => ({
             exerciseName: ex.name,
             muscleGroup: ex.muscleGroup,
+            exerciseType: ex.exerciseType,
             orderIndex: exIndex,
             notes: ex.notes ?? null,
             // Pre-create placeholder sets with just setNumber + isWarmup.
-            // weightKg and reps stay null — user fills them in.
+            // weightKg/reps/durationSecs/distanceMeters stay null — user
+            // fills them in; the plan's targets are attached to the response
+            // below rather than stored on the set itself.
             sets: {
               create: ex.sets.map((s) => ({
                 setNumber: s.setNumber,
@@ -358,23 +404,11 @@ export const startPlanDay = async (
       },
     });
 
-    // Attach the targetReps info from the plan into the response (not stored
-    // on ExerciseSet) so the frontend can show "aim for 8-12 reps" guidance.
-    const sessionWithTargets = {
-      ...session,
-      exerciseLogs: session.exerciseLogs.map((log, exIndex) => {
-        const planEx = planDay.exercises[exIndex];
-        return {
-          ...log,
-          sets: log.sets.map((set, setIndex) => ({
-            ...set,
-            targetReps: planEx?.sets[setIndex]?.targetReps ?? null,
-          })),
-        };
-      }),
-    };
-
-    res.status(201).json({ data: sessionWithTargets });
+    // Attach the plan's per-set targets into the response (not stored on
+    // ExerciseSet) so the frontend can show "aim for 8-12 reps" (strength)
+    // or "aim for 30:00 / 5km" (cardio) guidance. Every subsequent GET of
+    // this session re-attaches the same targets — see planTargets.service.ts.
+    res.status(201).json({ data: attachSetTargets(session, planDay) });
   } catch (err) {
     next(err);
   }

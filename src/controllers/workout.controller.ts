@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/error.middleware';
 import { AuthenticatedRequest } from '../types';
 import { getExerciseSubstitutes } from '../services/planExercise.service';
+import { getPlanDayForSession, attachSetTargets } from '../services/planTargets.service';
 
 // ─── Helper: cast Express param (string | string[]) to string ────────────────
 function param(value: string | string[]): string {
@@ -113,7 +114,10 @@ export const getSession = async (
       throw new AppError(404, 'Workout session not found');
     }
 
-    res.json({ data: session });
+    // Re-attach plan targets (targetReps / targetDurationSecs / targetDistanceMeters)
+    // — see planTargets.service.ts. A no-op for freeform sessions (planId null).
+    const planDay = await getPlanDayForSession(session.planId, session.dayNumber);
+    res.json({ data: attachSetTargets(session, planDay) });
   } catch (err) {
     next(err);
   }
@@ -180,9 +184,10 @@ export const addExerciseLog = async (
     const sessionId = param(req.params.sessionId);
     await assertSessionOwner(sessionId, userId);
 
-    const { exerciseName, muscleGroup, orderIndex, notes } = req.body as {
+    const { exerciseName, muscleGroup, exerciseType, orderIndex, notes } = req.body as {
       exerciseName: string;
       muscleGroup?: string;
+      exerciseType?: 'STRENGTH' | 'CARDIO';
       orderIndex?: number;
       notes?: string;
     };
@@ -192,6 +197,7 @@ export const addExerciseLog = async (
         workoutSessionId: sessionId,
         exerciseName,
         muscleGroup,
+        exerciseType: exerciseType ?? 'STRENGTH',
         orderIndex: orderIndex ?? 0,
         notes,
       },
@@ -274,11 +280,12 @@ export const addSet = async (
       throw new AppError(404, 'Exercise log not found');
     }
 
-    const { setNumber, weightKg, reps, durationSecs, rpe, isWarmup } = req.body as {
+    const { setNumber, weightKg, reps, durationSecs, distanceMeters, rpe, isWarmup } = req.body as {
       setNumber: number;
       weightKg?: number;
       reps?: number;
       durationSecs?: number;
+      distanceMeters?: number;
       rpe?: number;
       isWarmup?: boolean;
     };
@@ -290,6 +297,7 @@ export const addSet = async (
         weightKg,
         reps,
         durationSecs,
+        distanceMeters,
         rpe,
         isWarmup: isWarmup ?? false,
       },
@@ -330,10 +338,11 @@ export const updateSet = async (
     await assertSessionOwner(sessionId, userId);
     await assertSetInSession(sessionId, exerciseLogId, setId);
 
-    const { weightKg, reps, durationSecs, rpe } = req.body as {
+    const { weightKg, reps, durationSecs, distanceMeters, rpe } = req.body as {
       weightKg?: number;
       reps?: number;
       durationSecs?: number;
+      distanceMeters?: number;
       rpe?: number;
     };
 
@@ -343,6 +352,7 @@ export const updateSet = async (
         ...(weightKg !== undefined && { weightKg }),
         ...(reps !== undefined && { reps }),
         ...(durationSecs !== undefined && { durationSecs }),
+        ...(distanceMeters !== undefined && { distanceMeters }),
         ...(rpe !== undefined && { rpe }),
       },
     });

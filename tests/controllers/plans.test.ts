@@ -76,6 +76,79 @@ describe('GET /api/plans', () => {
   });
 });
 
+describe('Active plan', () => {
+  it('positive: an owner can make a plan active', async () => {
+    (prisma.workoutPlan.findFirst as jest.Mock).mockResolvedValue(ownedPlan);
+    (prisma.user.update as jest.Mock).mockResolvedValue({ activePlanId: ownedPlan.id });
+
+    const res = await request(app)
+      .put(`/api/plans/${ownedPlan.id}/active`)
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.activePlanId).toBe(ownedPlan.id);
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: USER_A_ID },
+      data: { activePlanId: ownedPlan.id },
+    });
+  });
+
+  it('SECURITY (IDOR): a user cannot activate another user\'s plan', async () => {
+    (prisma.workoutPlan.findFirst as jest.Mock).mockResolvedValue(null);
+
+    const res = await request(app)
+      .put(`/api/plans/${ownedPlan.id}/active`)
+      .set('Authorization', authHeader(USER_B_ID));
+
+    expect(res.status).toBe(404);
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('positive: a user can clear the active plan', async () => {
+    (prisma.user.update as jest.Mock).mockResolvedValue({ activePlanId: null });
+
+    const res = await request(app)
+      .delete(`/api/plans/${ownedPlan.id}/active`)
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.activePlanId).toBeNull();
+  });
+});
+
+describe('GET /api/plans/next-workout', () => {
+  const days = [
+    { dayNumber: 1, label: 'Day 1', sessionName: 'Push' },
+    { dayNumber: 2, label: 'Day 2', sessionName: 'Pull' },
+  ];
+
+  it('positive: starts an active plan at day 1 with no history', async () => {
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({ activePlanId: ownedPlan.id });
+    (prisma.workoutSession.findFirst as jest.Mock).mockResolvedValue(null);
+    (prisma.workoutPlan.findFirst as jest.Mock).mockResolvedValue({ ...ownedPlan, days });
+
+    const res = await request(app)
+      .get('/api/plans/next-workout')
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.dayNumber).toBe(1);
+  });
+
+  it('positive: continues with the day after the latest session in the active plan', async () => {
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({ activePlanId: ownedPlan.id });
+    (prisma.workoutSession.findFirst as jest.Mock).mockResolvedValue({ planId: ownedPlan.id, dayNumber: 1 });
+    (prisma.workoutPlan.findFirst as jest.Mock).mockResolvedValue({ ...ownedPlan, days });
+
+    const res = await request(app)
+      .get('/api/plans/next-workout')
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.dayNumber).toBe(2);
+  });
+});
+
 describe('GET /api/plans/:planId', () => {
   it('positive: returns full plan detail for a visible plan', async () => {
     (prisma.workoutPlan.findFirst as jest.Mock).mockResolvedValue({ ...ownedPlan, days: [] });
@@ -154,6 +227,57 @@ describe('POST /api/plans', () => {
 
     expect(res.status).toBe(400);
     expect(prisma.workoutPlan.create).not.toHaveBeenCalled();
+  });
+
+  it('positive: creates a plan with a CARDIO exercise — no targetReps required, duration/distance targets instead', async () => {
+    (prisma.workoutPlan.create as jest.Mock).mockResolvedValue({ ...ownedPlan, days: [] });
+
+    const cardioDayPayload = [
+      {
+        dayNumber: 1,
+        label: 'Day 1',
+        sessionName: 'Cardio Day',
+        exercises: [
+          {
+            name: 'Running',
+            muscleGroup: 'Cardio',
+            exerciseType: 'CARDIO',
+            sets: [{ setNumber: 1, targetDurationSecs: 1800, targetDistanceMeters: 5000 }],
+          },
+        ],
+      },
+    ];
+
+    const res = await request(app)
+      .post('/api/plans')
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ name: 'Run Plan', days: cardioDayPayload });
+
+    expect(res.status).toBe(201);
+    expect(prisma.workoutPlan.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          days: {
+            create: [
+              expect.objectContaining({
+                exercises: {
+                  create: [
+                    expect.objectContaining({
+                      exerciseType: 'CARDIO',
+                      sets: {
+                        create: [
+                          expect.objectContaining({ targetDurationSecs: 1800, targetDistanceMeters: 5000, targetReps: null }),
+                        ],
+                      },
+                    }),
+                  ],
+                },
+              }),
+            ],
+          },
+        }),
+      })
+    );
   });
 });
 

@@ -26,6 +26,19 @@ const notReadySuggestion = {
   reason: 'Keep going.',
 };
 
+const cardioSuggestion = {
+  exerciseName: 'Running',
+  progressionType: 'distance',
+  currentDistanceMeters: 5000,
+  suggestedDistanceMeters: 5500,
+  currentDurationSecs: 1800,
+  suggestedDurationSecs: null,
+  readyForProgression: true,
+  reason: 'Time to try 5.50km!',
+  reasonKey: 'distance_ready',
+  reasonParams: { currentDistanceMeters: 5000, currentDurationSecs: 1800, incrementMeters: 500, consecutiveSessions: 3 },
+};
+
 describe('GET /api/progression', () => {
   it('positive: splits suggestions into ready vs in-progress buckets', async () => {
     (progressionService.getAllProgressionSuggestions as jest.Mock).mockResolvedValue([
@@ -40,6 +53,23 @@ describe('GET /api/progression', () => {
     expect(res.body.data.ready).toHaveLength(1);
     expect(res.body.data.inProgress).toHaveLength(1);
     expect(res.body.data.ready[0].exerciseName).toBe('Bench Press');
+  });
+
+  it('positive: cardio suggestions are mixed in alongside strength ones in the same buckets', async () => {
+    (progressionService.getAllProgressionSuggestions as jest.Mock).mockResolvedValue([
+      readySuggestion,
+      cardioSuggestion,
+      notReadySuggestion,
+    ]);
+
+    const res = await request(app).get('/api/progression').set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.total).toBe(3);
+    expect(res.body.data.ready).toHaveLength(2);
+    expect(res.body.data.ready.map((s: { exerciseName: string }) => s.exerciseName)).toEqual(
+      expect.arrayContaining(['Bench Press', 'Running'])
+    );
   });
 
   it('negative: rejects the request with no auth token', async () => {
@@ -69,7 +99,7 @@ describe('GET /api/progression', () => {
 
 describe('GET /api/progression/:exerciseName', () => {
   it('positive: returns a suggestion for a known exercise', async () => {
-    (progressionService.getProgressionSuggestion as jest.Mock).mockResolvedValue(readySuggestion);
+    (progressionService.getAnyProgressionSuggestion as jest.Mock).mockResolvedValue(readySuggestion);
 
     const res = await request(app)
       .get('/api/progression/Bench%20Press')
@@ -77,7 +107,7 @@ describe('GET /api/progression/:exerciseName', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.exerciseName).toBe('Bench Press');
-    expect(progressionService.getProgressionSuggestion).toHaveBeenCalledWith(USER_A_ID, 'Bench Press');
+    expect(progressionService.getAnyProgressionSuggestion).toHaveBeenCalledWith(USER_A_ID, 'Bench Press');
   });
 
   it('negative: rejects the request with no auth token', async () => {
@@ -86,7 +116,7 @@ describe('GET /api/progression/:exerciseName', () => {
   });
 
   it('negative: 404 for an exercise with no logged history', async () => {
-    (progressionService.getProgressionSuggestion as jest.Mock).mockResolvedValue(null);
+    (progressionService.getAnyProgressionSuggestion as jest.Mock).mockResolvedValue(null);
 
     const res = await request(app)
       .get('/api/progression/Never%20Done%20This')
@@ -96,23 +126,35 @@ describe('GET /api/progression/:exerciseName', () => {
   });
 
   it('negative: safely decodes an exercise name containing special characters without crashing', async () => {
-    (progressionService.getProgressionSuggestion as jest.Mock).mockResolvedValue(null);
+    (progressionService.getAnyProgressionSuggestion as jest.Mock).mockResolvedValue(null);
 
     const res = await request(app)
       .get(`/api/progression/${encodeURIComponent("Arnold Press (dumbbell) & Curl")}`)
       .set('Authorization', authHeader(USER_A_ID));
 
     expect(res.status).toBe(404); // handled gracefully, not a 500
-    expect(progressionService.getProgressionSuggestion).toHaveBeenCalledWith(
+    expect(progressionService.getAnyProgressionSuggestion).toHaveBeenCalledWith(
       USER_A_ID,
       'Arnold Press (dumbbell) & Curl'
     );
+  });
+
+  it('positive: returns a distance-type cardio suggestion for a cardio exercise', async () => {
+    (progressionService.getAnyProgressionSuggestion as jest.Mock).mockResolvedValue(cardioSuggestion);
+
+    const res = await request(app)
+      .get('/api/progression/Running')
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.progressionType).toBe('distance');
+    expect(res.body.data.suggestedDistanceMeters).toBe(5500);
   });
 });
 
 describe('GET /api/progression/:exerciseName/history', () => {
   it('positive: returns session-by-session history for an exercise', async () => {
-    (progressionService.getExerciseHistory as jest.Mock).mockResolvedValue([
+    (progressionService.getAnyExerciseHistory as jest.Mock).mockResolvedValue([
       { sessionDate: new Date('2024-06-01'), weightKg: 60, totalReps: 30, avgRepsPerSet: 10, sets: 3 },
     ]);
 
@@ -130,7 +172,7 @@ describe('GET /api/progression/:exerciseName/history', () => {
   });
 
   it('negative: returns an empty array (not an error) for an exercise never logged', async () => {
-    (progressionService.getExerciseHistory as jest.Mock).mockResolvedValue([]);
+    (progressionService.getAnyExerciseHistory as jest.Mock).mockResolvedValue([]);
 
     const res = await request(app)
       .get('/api/progression/Never%20Done/history')
@@ -141,12 +183,25 @@ describe('GET /api/progression/:exerciseName/history', () => {
   });
 
   it('negative: respects a custom "limit" query param', async () => {
-    (progressionService.getExerciseHistory as jest.Mock).mockResolvedValue([]);
+    (progressionService.getAnyExerciseHistory as jest.Mock).mockResolvedValue([]);
 
     await request(app)
       .get('/api/progression/Bench%20Press/history?limit=3')
       .set('Authorization', authHeader(USER_A_ID));
 
-    expect(progressionService.getExerciseHistory).toHaveBeenCalledWith(USER_A_ID, 'Bench Press', 3);
+    expect(progressionService.getAnyExerciseHistory).toHaveBeenCalledWith(USER_A_ID, 'Bench Press', 3);
+  });
+
+  it('positive: returns cardio history (distance/duration/pace) for a cardio exercise', async () => {
+    (progressionService.getAnyExerciseHistory as jest.Mock).mockResolvedValue([
+      { sessionDate: new Date('2024-06-01'), distanceMeters: 5000, durationSecs: 1800, paceSecPerKm: 360 },
+    ]);
+
+    const res = await request(app)
+      .get('/api/progression/Running/history')
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data[0].distanceMeters).toBe(5000);
   });
 });

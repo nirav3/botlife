@@ -24,17 +24,28 @@ export type ExerciseLoadConvention =
   | 'BODYWEIGHT'           // no added load — suggest 0, progress via reps
   | 'BODYWEIGHT_LOADABLE'  // bodyweight base, but a belt/vest/dumbbell can add load (weighted pull-up/dip)
   | 'TIME';                // duration-based (plank) — weight/reps don't cleanly apply
-export type ExerciseProgressionType = 'WEIGHT' | 'REPS';
+// WEIGHT/REPS = STRENGTH's axis (see progression.service.ts). DISTANCE/PACE
+// = CARDIO's axis: DISTANCE suggests going a bit further at the same pace
+// (endurance-building — the default for general-fitness cardio), PACE holds
+// distance steady and suggests a faster time (speed-building).
+export type ExerciseProgressionType = 'WEIGHT' | 'REPS' | 'DISTANCE' | 'PACE';
+// STRENGTH = the weight/reps model every row above uses. CARDIO = duration/
+// distance-based (running, cycling, ...) — see the "Cardio" section below.
+// Omitted on an entry means STRENGTH (kept implicit so the ~70 rows above
+// don't all need editing).
+export type ExerciseType = 'STRENGTH' | 'CARDIO';
 
 export interface ExerciseCatalogEntry {
   name: string;
   aliases: string[];
   muscleGroup: string;
+  exerciseType?: ExerciseType;
   bodyRegion: ExerciseBodyRegion;
-  movementPattern: ExerciseMovementPattern;
-  equipment: ExerciseEquipment;
-  loadConvention: ExerciseLoadConvention;
-  /** Null only for TIME-based entries (planks, holds). */
+  /** Null/omitted for CARDIO entries — these describe how a strength lift is loaded. */
+  movementPattern?: ExerciseMovementPattern;
+  equipment?: ExerciseEquipment;
+  loadConvention?: ExerciseLoadConvention;
+  /** Null only for TIME-based STRENGTH entries (planks, holds) where neither axis cleanly applies. */
   progressionType: ExerciseProgressionType | null;
 }
 
@@ -132,4 +143,20 @@ export const EXERCISE_CATALOG: ExerciseCatalogEntry[] = [
   // "per dumbbell" UI label is gated on equipment === DUMBBELL specifically.
   { name: 'Kettlebell Swing', aliases: ['KB Swing'], muscleGroup: 'Glutes', bodyRegion: 'FULL_BODY', movementPattern: 'COMPOUND', equipment: 'KETTLEBELL', loadConvention: 'TOTAL', progressionType: 'WEIGHT' },
   { name: "Farmer's Carry", aliases: ['Farmers Carry', 'Farmer Carry'], muscleGroup: 'Full Body', bodyRegion: 'FULL_BODY', movementPattern: 'COMPOUND', equipment: 'DUMBBELL', loadConvention: 'PER_SIDE', progressionType: 'WEIGHT' },
+
+  // ── Cardio ──────────────────────────────────────────────────────────────
+  // Duration/distance-based — no movementPattern/equipment/loadConvention
+  // (those describe how a strength lift is loaded) and no progressionType
+  // (weight/reps progression doesn't apply; see progression.service.ts's
+  // early exit for CARDIO exercises).
+  { name: 'Running', aliases: ['Run', 'Outdoor Run', 'Jog', 'Jogging'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Treadmill Running', aliases: ['Treadmill', 'Treadmill Run'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Outdoor Cycling', aliases: ['Cycling', 'Bike Ride', 'Biking', 'Road Cycling'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Stationary Bike', aliases: ['Indoor Cycling', 'Spin Bike', 'Spinning', 'Exercise Bike'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Rowing Machine', aliases: ['Rowing', 'Erg', 'Row Erg'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Swimming', aliases: ['Swim', 'Lap Swim'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Elliptical', aliases: ['Elliptical Trainer', 'Cross Trainer'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Stair Climber', aliases: ['StairMaster', 'Stair Master', 'Stepmill'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Walking', aliases: ['Walk', 'Brisk Walk', 'Incline Walk'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
+  { name: 'Jump Rope', aliases: ['Jumping Rope', 'Skipping Rope', 'Rope Jumping'], muscleGroup: 'Cardio', exerciseType: 'CARDIO', bodyRegion: 'FULL_BODY', progressionType: 'DISTANCE' },
 ];

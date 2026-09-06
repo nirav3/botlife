@@ -42,6 +42,8 @@ export interface WeightStats {
 }
 
 // ── Workouts ──────────────────────────────────────────────────────────────────
+export type ExerciseType = 'STRENGTH' | 'CARDIO';
+
 export interface ExerciseSet {
   id: string;
   exerciseLogId: string;
@@ -49,6 +51,8 @@ export interface ExerciseSet {
   weightKg: number | null;
   reps: number | null;
   durationSecs: number | null;
+  /** Cardio only — canonical unit, meters. See useUnits.ts for km/mi display. */
+  distanceMeters: number | null;
   rpe: number | null;
   isWarmup: boolean;
   completedAt: string;
@@ -59,6 +63,7 @@ export interface ExerciseLog {
   workoutSessionId: string;
   exerciseName: string;
   muscleGroup: string | null;
+  exerciseType: ExerciseType;
   orderIndex: number;
   notes: string | null;
   sets: ExerciseSet[];
@@ -127,10 +132,56 @@ export interface ProgressionSuggestion {
 }
 
 export interface ProgressionOverview {
-  ready: ProgressionSuggestion[];
-  inProgress: ProgressionSuggestion[];
+  ready: AnyProgressionSuggestion[];
+  inProgress: AnyProgressionSuggestion[];
   total: number;
 }
+
+// ── Cardio progression — distance/pace axis, the cardio analog of the
+// weight/reps split above (see progression.service.ts). Cardio is logged as
+// a single entry per exercise (no sets), so there's no per-set breakdown
+// analog to SetSuggestion. ─────────────────────────────────────────────────
+export type CardioProgressionType = 'distance' | 'pace';
+
+export type CardioProgressionReasonKey =
+  | 'distance_ready'
+  | 'distance_hold'
+  | 'distance_working'
+  | 'pace_ready'
+  | 'pace_hold'
+  | 'pace_working';
+
+export interface CardioProgressionReasonParams {
+  currentDistanceMeters: number;
+  currentDurationSecs: number;
+  incrementMeters?: number;
+  incrementSecs?: number;
+  consecutiveSessions?: number;
+  sessionsNeeded?: number;
+}
+
+export interface CardioProgressionSuggestion {
+  exerciseName: string;
+  progressionType: CardioProgressionType;
+  currentDistanceMeters: number;
+  suggestedDistanceMeters: number;
+  currentDurationSecs: number;
+  suggestedDurationSecs: number | null;
+  readyForProgression: boolean;
+  /** km-denominated plain-English text — prefer reasonKey/reasonParams in the UI, see progressionReason.ts */
+  reason: string;
+  reasonKey: CardioProgressionReasonKey;
+  reasonParams: CardioProgressionReasonParams;
+}
+
+/**
+ * GET /api/progression and /api/progression/:exerciseName return either
+ * shape depending on the exercise's own exerciseType — progressionType's
+ * value set ('weight'|'reps' vs 'distance'|'pace') is already disjoint
+ * between the two, so it doubles as the discriminant; see
+ * isCardioProgressionSuggestion in progressionReason.ts.
+ */
+export type AnyProgressionSuggestion = ProgressionSuggestion | CardioProgressionSuggestion;
 
 // ── Exercise Catalog ─────────────────────────────────────────────────────────
 export type ExerciseBodyRegion = 'UPPER' | 'LOWER' | 'FULL_BODY';
@@ -139,7 +190,7 @@ export type ExerciseEquipment =
   | 'BARBELL' | 'DUMBBELL' | 'MACHINE' | 'CABLE' | 'KETTLEBELL' | 'BODYWEIGHT' | 'BAND' | 'OTHER';
 export type ExerciseLoadConvention =
   | 'TOTAL' | 'PER_SIDE' | 'BODYWEIGHT' | 'BODYWEIGHT_LOADABLE' | 'TIME';
-export type ExerciseProgressionType = 'WEIGHT' | 'REPS';
+export type ExerciseProgressionType = 'WEIGHT' | 'REPS' | 'DISTANCE' | 'PACE';
 
 /**
  * Structured facts about a known exercise — not exhaustive, an exercise
@@ -151,10 +202,12 @@ export interface ExerciseCatalogEntry {
   name: string;
   aliases: string[];
   muscleGroup: string;
+  exerciseType: ExerciseType;
   bodyRegion: ExerciseBodyRegion;
-  movementPattern: ExerciseMovementPattern;
-  equipment: ExerciseEquipment;
-  loadConvention: ExerciseLoadConvention;
+  /** Null for CARDIO rows — these describe how a strength lift is loaded. */
+  movementPattern: ExerciseMovementPattern | null;
+  equipment: ExerciseEquipment | null;
+  loadConvention: ExerciseLoadConvention | null;
   progressionType: ExerciseProgressionType | null;
 }
 
@@ -166,10 +219,22 @@ export interface ExerciseHistory {
   sets: number;
 }
 
+export interface CardioExerciseHistory {
+  sessionDate: string;
+  distanceMeters: number;
+  durationSecs: number;
+  paceSecPerKm: number;
+}
+
+export type AnyExerciseHistory = ExerciseHistory | CardioExerciseHistory;
+
 // ── Workout Plans ─────────────────────────────────────────────────────────────
 export interface PlannedSet {
   setNumber: number;
-  targetReps: string;
+  /** Required for a STRENGTH exercise's set; a CARDIO set targets duration/distance instead. */
+  targetReps?: string;
+  targetDurationSecs?: number;
+  targetDistanceMeters?: number;
   rpe?: number;
   isWarmup?: boolean;
 }
@@ -177,6 +242,7 @@ export interface PlannedSet {
 export interface PlannedExercise {
   name: string;
   muscleGroup: string;
+  exerciseType?: ExerciseType;
   sets: PlannedSet[];
   notes?: string;
 }
@@ -198,6 +264,7 @@ export interface WorkoutPlanSummary {
   daysPerWeek: number;
   estimatedMinutes: number;
   tags: string[];
+  isActive: boolean;
 }
 
 export interface WorkoutPlan extends WorkoutPlanSummary {
@@ -226,9 +293,11 @@ export interface WorkoutPlanInput {
   days: PlanDay[];
 }
 
-// ExerciseSet extended with optional targetReps from plan
+// ExerciseSet extended with optional plan targets (from startPlanDay)
 export interface ExerciseSetWithTarget extends ExerciseSet {
   targetReps?: string | null;
+  targetDurationSecs?: number | null;
+  targetDistanceMeters?: number | null;
 }
 
 // ── API helpers ───────────────────────────────────────────────────────────────

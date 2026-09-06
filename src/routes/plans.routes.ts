@@ -10,6 +10,8 @@ import {
   deletePlan,
   startPlanDay,
   getNextWorkout,
+  setActivePlan,
+  clearActivePlan,
 } from '../controllers/plans.controller';
 
 const router = Router();
@@ -23,18 +25,39 @@ const dayValidation = [
   body('days.*.exercises').isArray(),
   body('days.*.exercises.*.name').trim().notEmpty(),
   body('days.*.exercises.*.muscleGroup').trim().notEmpty(),
+  body('days.*.exercises.*.exerciseType').optional().isIn(['STRENGTH', 'CARDIO']),
   body('days.*.exercises.*.sets').isArray(),
   body('days.*.exercises.*.sets.*.setNumber').isInt({ min: 1 }),
-  body('days.*.exercises.*.sets.*.targetReps').trim().notEmpty(),
+  // targetReps is required for a STRENGTH exercise's set but a CARDIO set
+  // targets duration/distance instead — validated as optional here; the
+  // client is responsible for sending the right target for the exercise type.
+  body('days.*.exercises.*.sets.*.targetReps').optional().isString().trim(),
+  body('days.*.exercises.*.sets.*.targetDurationSecs').optional().isInt({ min: 1 }),
+  body('days.*.exercises.*.sets.*.targetDistanceMeters').optional().isFloat({ min: 1 }),
 ];
 
 // GET /api/plans              — list plans visible to the user (samples + own)
 router.get('/', listPlans);
 
-// GET /api/plans/next-workout — the next day of whichever plan the user last
-// started a session from (for the dashboard "continue plan" shortcut).
+// GET /api/plans/next-workout — the next day of the user's active plan.
 // Must be registered before /:planId so it isn't swallowed as a planId.
 router.get('/next-workout', getNextWorkout);
+
+// PUT /api/plans/:planId/active — select an owned plan for dashboard continuation
+router.put(
+  '/:planId/active',
+  [param('planId').trim().notEmpty()],
+  validate,
+  setActivePlan
+);
+
+// DELETE /api/plans/:planId/active — stop continuing an active plan
+router.delete(
+  '/:planId/active',
+  [param('planId').trim().notEmpty()],
+  validate,
+  clearActivePlan
+);
 
 // GET /api/plans/:planId      — full plan with all days and exercises
 router.get(

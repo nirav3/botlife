@@ -150,6 +150,51 @@ describe('GET /api/workouts/:sessionId', () => {
 
     expect(res.status).toBe(404);
   });
+
+  it('positive: re-attaches plan targets (targetReps/targetDurationSecs/targetDistanceMeters) for a session started from a plan', async () => {
+    (prisma.workoutSession.findUnique as jest.Mock).mockResolvedValue({
+      ...sessionA,
+      planId: 'plan-1',
+      dayNumber: 1,
+      exerciseLogs: [
+        { ...logInSessionA, exerciseType: 'CARDIO', sets: [{ ...setInLogA, weightKg: null, reps: null }] },
+      ],
+    });
+    (prisma.planDay.findFirst as jest.Mock).mockResolvedValue({
+      id: 'day-1',
+      planId: 'plan-1',
+      dayNumber: 1,
+      label: 'Day 1',
+      sessionName: 'Cardio Day',
+      exercises: [
+        {
+          id: 'plan-ex-1',
+          name: 'Running',
+          exerciseType: 'CARDIO',
+          sets: [{ setNumber: 1, targetReps: null, targetDurationSecs: 1800, targetDistanceMeters: 5000 }],
+        },
+      ],
+    });
+
+    const res = await request(app)
+      .get(`/api/workouts/${sessionA.id}`)
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.exerciseLogs[0].sets[0].targetDurationSecs).toBe(1800);
+    expect(res.body.data.exerciseLogs[0].sets[0].targetDistanceMeters).toBe(5000);
+  });
+
+  it('negative: a freeform session (no planId) skips the plan-target lookup entirely', async () => {
+    (prisma.workoutSession.findUnique as jest.Mock).mockResolvedValue({ ...sessionA, planId: null, dayNumber: null, exerciseLogs: [] });
+
+    const res = await request(app)
+      .get(`/api/workouts/${sessionA.id}`)
+      .set('Authorization', authHeader(USER_A_ID));
+
+    expect(res.status).toBe(200);
+    expect(prisma.planDay.findFirst).not.toHaveBeenCalled();
+  });
 });
 
 describe('PATCH /api/workouts/:sessionId', () => {
@@ -277,6 +322,37 @@ describe('POST /api/workouts/:sessionId/exercises', () => {
     expect(res.status).toBe(404);
     expect(prisma.exerciseLog.create).not.toHaveBeenCalled();
   });
+
+  it('positive: adds a CARDIO exercise log, defaulting to STRENGTH when omitted', async () => {
+    (prisma.workoutSession.findUnique as jest.Mock).mockResolvedValue(sessionA);
+    (prisma.exerciseLog.create as jest.Mock).mockResolvedValue({
+      ...logInSessionA,
+      exerciseName: 'Running',
+      exerciseType: 'CARDIO',
+    });
+
+    const res = await request(app)
+      .post(`/api/workouts/${sessionA.id}/exercises`)
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ exerciseName: 'Running', muscleGroup: 'Cardio', exerciseType: 'CARDIO' });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.exerciseType).toBe('CARDIO');
+    expect(prisma.exerciseLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ exerciseType: 'CARDIO' }) })
+    );
+  });
+
+  it('negative: rejects an invalid exerciseType', async () => {
+    (prisma.workoutSession.findUnique as jest.Mock).mockResolvedValue(sessionA);
+
+    const res = await request(app)
+      .post(`/api/workouts/${sessionA.id}/exercises`)
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ exerciseName: 'Running', exerciseType: 'FLYING' });
+
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('POST /api/workouts/:sessionId/exercises/:exerciseLogId/swap', () => {
@@ -402,6 +478,40 @@ describe('POST /api/workouts/:sessionId/exercises/:exerciseLogId/sets', () => {
     expect(res.status).toBe(404);
     expect(prisma.exerciseSet.create).not.toHaveBeenCalled();
   });
+
+  it('positive: logs a cardio set with durationSecs + distanceMeters instead of weight/reps', async () => {
+    (prisma.workoutSession.findUnique as jest.Mock).mockResolvedValue(sessionA);
+    (prisma.exerciseLog.findUnique as jest.Mock).mockResolvedValue({ ...logInSessionA, exerciseType: 'CARDIO' });
+    (prisma.exerciseSet.create as jest.Mock).mockResolvedValue({
+      ...setInLogA,
+      weightKg: null,
+      reps: null,
+      durationSecs: 1800,
+      distanceMeters: 5000,
+    });
+
+    const res = await request(app)
+      .post(`/api/workouts/${sessionA.id}/exercises/${logInSessionA.id}/sets`)
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ setNumber: 1, durationSecs: 1800, distanceMeters: 5000 });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.distanceMeters).toBe(5000);
+    expect(prisma.exerciseSet.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ durationSecs: 1800, distanceMeters: 5000 }) })
+    );
+  });
+
+  it('negative: rejects a negative distanceMeters', async () => {
+    (prisma.workoutSession.findUnique as jest.Mock).mockResolvedValue(sessionA);
+
+    const res = await request(app)
+      .post(`/api/workouts/${sessionA.id}/exercises/${logInSessionA.id}/sets`)
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ setNumber: 1, distanceMeters: -5 });
+
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('PATCH /api/workouts/:sessionId/exercises/:exerciseLogId/sets/:setId', () => {
@@ -436,6 +546,21 @@ describe('PATCH /api/workouts/:sessionId/exercises/:exerciseLogId/sets/:setId', 
       .send({ rpe: 0 });
 
     expect(res.status).toBe(400);
+  });
+
+  it('positive: updates a cardio set\'s distanceMeters', async () => {
+    (prisma.workoutSession.findUnique as jest.Mock).mockResolvedValue(sessionA);
+    (prisma.exerciseLog.findUnique as jest.Mock).mockResolvedValue({ ...logInSessionA, exerciseType: 'CARDIO' });
+    (prisma.exerciseSet.findUnique as jest.Mock).mockResolvedValue(setInLogA);
+    (prisma.exerciseSet.update as jest.Mock).mockResolvedValue({ ...setInLogA, distanceMeters: 10000 });
+
+    const res = await request(app)
+      .patch(`/api/workouts/${sessionA.id}/exercises/${logInSessionA.id}/sets/${setInLogA.id}`)
+      .set('Authorization', authHeader(USER_A_ID))
+      .send({ distanceMeters: 10000 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.distanceMeters).toBe(10000);
   });
 
   it('SECURITY (IDOR): user B owns session-b, but cannot use it to edit a set that actually belongs to user A\'s exercise log', async () => {

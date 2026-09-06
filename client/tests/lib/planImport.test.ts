@@ -93,9 +93,11 @@ describe('parsePlanFile: structural robustness (malformed/partial data)', () => 
 
     const result = parsePlanFile(json, 'plan.json');
 
+    // targetReps is optional (a CARDIO set has none) — missing means
+    // undefined, not an empty string.
     expect(result.days[0].exercises[0].sets).toEqual([
-      { setNumber: 1, targetReps: '', rpe: undefined, isWarmup: false },
-      { setNumber: 2, targetReps: '', rpe: undefined, isWarmup: false },
+      { setNumber: 1, targetReps: undefined, targetDurationSecs: undefined, targetDistanceMeters: undefined, rpe: undefined, isWarmup: false },
+      { setNumber: 2, targetReps: undefined, targetDurationSecs: undefined, targetDistanceMeters: undefined, rpe: undefined, isWarmup: false },
     ]);
   });
 

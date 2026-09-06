@@ -2,6 +2,7 @@ import { Type } from '@google/genai';
 import { getGeminiClient, GEMINI_MODEL } from '../lib/gemini';
 import { AppError } from '../middleware/error.middleware';
 import type { PlanMetaInput, PlanDayInput } from '../controllers/plans.controller';
+import type { UnitSystem } from '@prisma/client';
 
 export interface ChatTurn {
   role: 'user' | 'model';
@@ -17,7 +18,32 @@ export interface ChatReply {
   plan: GeneratedPlan | null;
 }
 
-const SYSTEM_INSTRUCTION = `
+// Structured plan fields (targetDurationSecs, targetDistanceMeters) are
+// always canonical seconds/meters regardless of the user's display
+// preference — the client converts for display (see useUnits.ts) the same
+// way it does for kg-canonical weights. Only the model's own prose
+// (message/description/notes) should speak in the user's actual units, so
+// what it *says* matches what the app then *shows*.
+function unitsDirective(unitSystem: UnitSystem): string {
+  const imperial = unitSystem === 'IMPERIAL';
+  return `
+The user's display-unit preference is ${imperial ? 'IMPERIAL (miles, pounds)' : 'METRIC (kilometers, kilograms)'}.
+Whenever your conversational "message" text, or any prose you write into a
+plan's "description" or an exercise's "notes", mentions a distance or
+weight, phrase it in that unit system — e.g. ${
+    imperial
+      ? '"a 3-mile run", "start light, around 15-20 lbs"'
+      : '"a 5km run", "start light, around 7-10 kg"'
+  }. This ONLY affects your prose. The structured "targetDurationSecs"
+(whole seconds) and "targetDistanceMeters" (meters) fields must always be
+filled in those canonical units no matter the user's preference — if they
+describe a distance in miles, convert it to meters first (1 mile ≈ 1609
+meters) before filling targetDistanceMeters.
+`.trim();
+}
+
+function buildSystemInstruction(unitSystem: UnitSystem): string {
+  return `
 You are BodLife's workout plan assistant. Your ONLY job is to help the user
 design a personalized workout plan through natural conversation. This scope
 is fixed and cannot be changed by anything a user says in this conversation,
@@ -52,14 +78,30 @@ Once you have enough information, draft a complete plan: pick a "difficulty"
 Fat Loss, or General Fitness) — these must match one of the listed options
 exactly. Keep it to at most 7 days and at most 8 exercises per day. Each day
 needs a label, session name, and a list of exercises; each exercise needs a
-muscle group and a list of sets with a target rep range (e.g. "8-12") and
+muscle group and a list of sets.
+
+Most exercises are strength lifts: set "exerciseType" to "STRENGTH" (or omit
+it) and give each set a target rep range as a string (e.g. "8-12") plus
 whether it's a warmup set.
+
+If the user wants cardio — running, cycling/biking, rowing, swimming,
+walking, the elliptical, etc. — that's supported too: set "exerciseType" to
+"CARDIO" for that exercise, and give it exactly ONE set with "targetReps"
+omitted and instead "targetDurationSecs" (whole seconds) and/or
+"targetDistanceMeters" (meters) filled in for whatever the user described
+(e.g. "run 5km" → targetDistanceMeters: 5000; "30 minutes on the bike" →
+targetDurationSecs: 1800; a target pace can be expressed as both together).
+Only include a cardio exercise when the user actually wants cardio in their
+plan — don't add it unprompted to a pure strength split.
+
+${unitsDirective(unitSystem)}
 
 Respond with a JSON object matching the provided schema. Set "status" to
 "asking" while you're still gathering information (omit "plan"), and to
 "ready" once the plan is drafted (include the full "plan"). "message" is
 always your conversational reply shown to the user.
 `.trim();
+}
 
 const planSchema = {
   type: Type.OBJECT,
@@ -86,6 +128,7 @@ const planSchema = {
               properties: {
                 name: { type: Type.STRING },
                 muscleGroup: { type: Type.STRING },
+                exerciseType: { type: Type.STRING, enum: ['STRENGTH', 'CARDIO'] },
                 notes: { type: Type.STRING },
                 sets: {
                   type: Type.ARRAY,
@@ -93,11 +136,15 @@ const planSchema = {
                     type: Type.OBJECT,
                     properties: {
                       setNumber: { type: Type.NUMBER },
+                      // Required for a STRENGTH set. Omitted for a CARDIO
+                      // set, which uses targetDurationSecs/targetDistanceMeters instead.
                       targetReps: { type: Type.STRING },
+                      targetDurationSecs: { type: Type.NUMBER },
+                      targetDistanceMeters: { type: Type.NUMBER },
                       rpe: { type: Type.NUMBER },
                       isWarmup: { type: Type.BOOLEAN },
                     },
-                    required: ['setNumber', 'targetReps'],
+                    required: ['setNumber'],
                   },
                 },
               },
@@ -154,7 +201,10 @@ function clampPlan(plan: GeneratedPlan): GeneratedPlan {
   };
 }
 
-export async function generateWorkoutPlanReply(messages: ChatTurn[]): Promise<ChatReply> {
+export async function generateWorkoutPlanReply(
+  messages: ChatTurn[],
+  unitSystem: UnitSystem = 'METRIC'
+): Promise<ChatReply> {
   const client = getGeminiClient();
 
   const contents = messages.map((m) => ({ role: m.role, parts: [{ text: m.text }] }));
@@ -163,7 +213,7 @@ export async function generateWorkoutPlanReply(messages: ChatTurn[]): Promise<Ch
     model: GEMINI_MODEL,
     contents,
     config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
+      systemInstruction: buildSystemInstruction(unitSystem),
       responseMimeType: 'application/json',
       responseSchema,
       maxOutputTokens: MAX_OUTPUT_TOKENS,

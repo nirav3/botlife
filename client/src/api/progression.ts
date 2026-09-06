@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { ProgressionOverview, ProgressionSuggestion, ExerciseHistory } from '@/types';
+import type { ProgressionOverview, AnyProgressionSuggestion, AnyExerciseHistory } from '@/types';
 
 export const progressionApi = {
   all: (weeks?: number) =>
@@ -9,12 +9,12 @@ export const progressionApi = {
 
   forExercise: (exerciseName: string) =>
     apiClient
-      .get<{ data: ProgressionSuggestion }>(`/progression/${encodeURIComponent(exerciseName)}`)
+      .get<{ data: AnyProgressionSuggestion }>(`/progression/${encodeURIComponent(exerciseName)}`)
       .then((r) => r.data.data),
 
   history: (exerciseName: string, limit?: number) =>
     apiClient
-      .get<{ data: ExerciseHistory[] }>(
+      .get<{ data: AnyExerciseHistory[] }>(
         `/progression/${encodeURIComponent(exerciseName)}/history`,
         { params: limit ? { limit } : {} }
       )
