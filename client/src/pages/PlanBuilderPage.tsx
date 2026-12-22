@@ -9,6 +9,7 @@ import { formatDuration, parseDurationInput } from '@/lib/duration';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import type { ImportedPlan } from '@/lib/planImport';
 import type { WorkoutPlanInput, ExerciseType } from '@/types';
 import toast from 'react-hot-toast';
@@ -308,26 +309,12 @@ export default function PlanBuilderPage() {
             <Input label="Plan name" value={name} onChange={(e) => setName(e.target.value)} placeholder="My Custom Split" required autoFocus />
             <Input label="Description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="A short description of the program" />
             <div className="grid grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1">
-                <label className="text-sm font-medium text-ink">Difficulty</label>
-                <select
-                  value={difficulty}
-                  onChange={(e) => setDifficulty(e.target.value)}
-                  className="border border-line rounded-lg px-3 py-2 text-sm outline-none focus:border-accent-violet focus:ring-2 focus:ring-accent-violet/30 bg-surface text-ink"
-                >
-                  {DIFFICULTIES.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-sm font-medium text-ink">Goal</label>
-                <select
-                  value={goal}
-                  onChange={(e) => setGoal(e.target.value)}
-                  className="border border-line rounded-lg px-3 py-2 text-sm outline-none focus:border-accent-violet focus:ring-2 focus:ring-accent-violet/30 bg-surface text-ink"
-                >
-                  {GOALS.map((g) => <option key={g} value={g}>{g}</option>)}
-                </select>
-              </div>
+              <Select label="Difficulty" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
+                {DIFFICULTIES.map((d) => <option key={d} value={d}>{d}</option>)}
+              </Select>
+              <Select label="Goal" value={goal} onChange={(e) => setGoal(e.target.value)}>
+                {GOALS.map((g) => <option key={g} value={g}>{g}</option>)}
+              </Select>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <Input label="Days per week" type="number" min="1" max="7" value={daysPerWeek} onChange={(e) => setDaysPerWeek(e.target.value)} placeholder="4" />

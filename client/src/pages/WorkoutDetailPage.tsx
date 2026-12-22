@@ -16,6 +16,7 @@ import { buildExerciseCatalogIndex, lookupExerciseCatalog } from '@/lib/exercise
 import { formatDuration, parseDurationInput } from '@/lib/duration';
 import { isCardioProgressionSuggestion } from '@/lib/progressionReason';
 import { Card, CardHeader, CardBody } from '@/components/ui/Card';
+import { ExerciseMedia } from '@/components/ExerciseMedia';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
@@ -384,6 +385,7 @@ function ExerciseCard({
 
     return (
       <Card>
+        <ExerciseMedia exerciseName={log.exerciseName} variant="banner" />
         <CardHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
@@ -536,6 +538,7 @@ function ExerciseCard({
 
   return (
     <Card>
+      <ExerciseMedia exerciseName={log.exerciseName} variant="banner" />
       <CardHeader>
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
@@ -579,7 +582,7 @@ function ExerciseCard({
         <div className="overflow-x-auto">
         <div className={hasTargets ? 'min-w-[560px]' : 'min-w-[480px]'}>
         {/* Table header */}
-        <div className={`grid text-xs text-muted uppercase tracking-wide px-4 py-2 bg-surface-2 border-b border-line ${hasTargets ? 'grid-cols-6' : 'grid-cols-5'}`}>
+        <div className={`grid text-xs text-muted uppercase tracking-wide px-3 py-1.5 bg-surface-2 border-b border-line ${hasTargets ? 'grid-cols-6' : 'grid-cols-5'}`}>
           <span className="pl-2">Set</span>
           <span>
             Weight ({units.weightUnit})
@@ -650,7 +653,7 @@ function ExerciseCard({
           return (
             <div
               key={set.id}
-              className={`grid items-center px-4 py-1.5 border-b last:border-b-0 border-line ${set.isWarmup ? 'bg-accent-coral/10' : ''} ${hasTargets ? 'grid-cols-6' : 'grid-cols-5'}`}
+              className={`grid items-center px-3 py-1 border-b last:border-b-0 border-line ${set.isWarmup ? 'bg-accent-coral/10' : ''} ${hasTargets ? 'grid-cols-6' : 'grid-cols-5'}`}
             >
               {/* Set number */}
               <span className="pl-2 text-sm text-muted font-medium">

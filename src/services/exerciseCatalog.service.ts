@@ -48,6 +48,26 @@ export function getExerciseCatalogEntry(exerciseName: string): ExerciseCatalog |
   return cache.get(normalize(exerciseName)) ?? null;
 }
 
+/**
+ * Every catalog row, deduplicated (the cache stores the same row once per
+ * alias key, so naively iterating cache.values() would repeat rows with
+ * aliases). Used to give Gemini the known exercise library as context when
+ * drafting a plan (see chat.service.ts) — returns [] rather than throwing
+ * when the cache hasn't been loaded yet, same "not an error" stance as
+ * getExerciseCatalogEntry.
+ */
+export function getAllExerciseCatalogEntries(): ExerciseCatalog[] {
+  if (!cache) return [];
+  const seen = new Set<string>();
+  const entries: ExerciseCatalog[] = [];
+  for (const row of cache.values()) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    entries.push(row);
+  }
+  return entries;
+}
+
 /** Test-only escape hatch to seed the cache without hitting a real DB. */
 export function __setExerciseCatalogCacheForTests(rows: ExerciseCatalog[]): void {
   const map = new Map<string, ExerciseCatalog>();

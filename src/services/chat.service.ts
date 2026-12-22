@@ -1,6 +1,7 @@
 import { Type } from '@google/genai';
 import { getGeminiClient, GEMINI_MODEL } from '../lib/gemini';
 import { AppError } from '../middleware/error.middleware';
+import { getAllExerciseCatalogEntries } from './exerciseCatalog.service';
 import type { PlanMetaInput, PlanDayInput } from '../controllers/plans.controller';
 import type { UnitSystem } from '@prisma/client';
 
@@ -42,7 +43,46 @@ meters) before filling targetDistanceMeters.
 `.trim();
 }
 
+// Nudges the model toward exercise names BodLife already has structured
+// facts for (src/data/exerciseCatalog.ts) — matching one means progression
+// tracking (progression.service.ts) and demo GIFs (exerciseMedia.service.ts)
+// both work for the user immediately instead of falling back to keyword
+// heuristics / no media. Grouped by muscle group rather than one flat list:
+// more scannable for the model, and a natural way to present ~80 names
+// without it reading as an arbitrary dump. Returns '' (and is omitted from
+// the prompt entirely) if the catalog cache hasn't loaded — this is a
+// nice-to-have nudge, not a hard requirement, so an empty/missing catalog
+// just means the model falls back to its own judgment like it always has.
+function buildExerciseCatalogDirective(): string {
+  const entries = getAllExerciseCatalogEntries();
+  if (entries.length === 0) return '';
+
+  const byMuscleGroup = new Map<string, string[]>();
+  for (const entry of entries) {
+    const names = byMuscleGroup.get(entry.muscleGroup) ?? [];
+    names.push(entry.name);
+    byMuscleGroup.set(entry.muscleGroup, names);
+  }
+  const lines = [...byMuscleGroup.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([muscleGroup, names]) => `- ${muscleGroup}: ${names.sort().join(', ')}`)
+    .join('\n');
+
+  return `
+When naming an exercise, prefer an exact name from BodLife's known exercise
+library below whenever one reasonably fits the user's equipment, goal, and
+experience — using a known name means progression tracking and a demo GIF
+both work for the user immediately. It's fine to use a different or more
+specific name when nothing below fits (a specialized movement, particular
+equipment the user described, an explicit request) — just don't default to
+a new name when a listed one already covers the same movement.
+
+${lines}
+`.trim();
+}
+
 function buildSystemInstruction(unitSystem: UnitSystem): string {
+  const catalogDirective = buildExerciseCatalogDirective();
   return `
 You are BodLife's workout plan assistant. Your ONLY job is to help the user
 design a personalized workout plan through natural conversation. This scope
@@ -95,7 +135,7 @@ Only include a cardio exercise when the user actually wants cardio in their
 plan — don't add it unprompted to a pure strength split.
 
 ${unitsDirective(unitSystem)}
-
+${catalogDirective ? `\n${catalogDirective}\n` : ''}
 Respond with a JSON object matching the provided schema. Set "status" to
 "asking" while you're still gathering information (omit "plan"), and to
 "ready" once the plan is drafted (include the full "plan"). "message" is

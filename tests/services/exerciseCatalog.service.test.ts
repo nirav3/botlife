@@ -5,6 +5,7 @@ import { prisma } from '../../src/lib/prisma';
 import {
   loadExerciseCatalogCache,
   getExerciseCatalogEntry,
+  getAllExerciseCatalogEntries,
   __setExerciseCatalogCacheForTests,
   __clearExerciseCatalogCacheForTests,
 } from '../../src/services/exerciseCatalog.service';
@@ -66,5 +67,23 @@ describe('loadExerciseCatalogCache', () => {
     expect(getExerciseCatalogEntry('Dumbbell Curl')).not.toBeNull();
     expect(getExerciseCatalogEntry('DB Curl')).not.toBeNull();
     expect(getExerciseCatalogEntry('Squat')?.name).toBe('Barbell Back Squat');
+  });
+});
+
+describe('getAllExerciseCatalogEntries', () => {
+  it('negative: returns [] when the cache has never been loaded', () => {
+    expect(getAllExerciseCatalogEntries()).toEqual([]);
+  });
+
+  it('positive: returns each row exactly once, even though the cache stores it once per alias', () => {
+    __setExerciseCatalogCacheForTests([
+      row({ id: 'catalog-1', name: 'Dumbbell Curl', aliases: ['DB Curl', 'Bicep Curl'] }),
+      row({ id: 'catalog-2', name: 'Barbell Back Squat', aliases: ['Squat'], bodyRegion: 'LOWER', progressionType: 'WEIGHT' }),
+    ]);
+
+    const entries = getAllExerciseCatalogEntries();
+
+    expect(entries).toHaveLength(2);
+    expect(entries.map((e) => e.name).sort()).toEqual(['Barbell Back Squat', 'Dumbbell Curl']);
   });
 });
