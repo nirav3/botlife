@@ -101,6 +101,30 @@ model ExerciseCatalog {
   @@map("exercise_catalog")
 }
 
+// Demo GIF/still-image media for exercises, imported wholesale from the public
+// hasaneyldrm/exercises-dataset (see scripts/fetchExerciseMedia.ts) and kept
+// deliberately separate from ExerciseCatalog above: this table is keyed by the
+// *dataset's* exercise names (all ~1,300 of them), not BodLife's curated ~72,
+// so any freely-typed exerciseName (ExerciseLog/PlanExercise aren't constrained
+// to the catalog) has a shot at a match — see exerciseMedia.service.ts for the
+// lookup, which tries the raw name first and falls back to the catalog's
+// canonical name. Media is licensed from Gym visual (gymvisual.com); the
+// `attribution` string must stay attached to whatever the client renders.
+model ExerciseMedia {
+  id           String   @id @default(cuid())
+  exerciseName String   @unique
+  sourceId     String?
+  imageData    Bytes?
+  imageMime    String?
+  gifData      Bytes?
+  gifMime      String?
+  attribution  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("exercise_media")
+}
+
 model User {
   id                   String     @id @default(cuid())
   email                String     @unique

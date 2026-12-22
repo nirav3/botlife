@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { authApi } from '@/api/auth';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import type { Sex } from '@/types';
 import toast from 'react-hot-toast';
 
@@ -123,18 +124,11 @@ export default function OnboardingPage() {
             value={dateOfBirth}
             onChange={(e) => setDateOfBirth(e.target.value)}
           />
-          <div className="flex flex-col gap-1">
-            <label className="text-sm font-medium text-ink">Sex</label>
-            <select
-              value={sex}
-              onChange={(e) => setSex(e.target.value as Sex | '')}
-              className="border border-line rounded-lg px-3 py-2 text-sm outline-none focus:border-accent-violet focus:ring-2 focus:ring-accent-violet/30 bg-surface text-ink"
-            >
-              <option value="">Prefer not to say</option>
-              <option value="MALE">Male</option>
-              <option value="FEMALE">Female</option>
-            </select>
-          </div>
+          <Select label="Sex" value={sex} onChange={(e) => setSex(e.target.value as Sex | '')}>
+            <option value="">Prefer not to say</option>
+            <option value="MALE">Male</option>
+            <option value="FEMALE">Female</option>
+          </Select>
 
           <div className="flex gap-3 justify-end pt-2">
             <Button type="button" variant="secondary" onClick={handleSkip} loading={loading}>

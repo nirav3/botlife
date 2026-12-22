@@ -91,6 +91,29 @@ describe('RegisterPage: create account form', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it('positive: the security question Select is reachable by its label and its choice is submitted', async () => {
+    mockRegister.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderRegisterPage();
+
+    await user.type(screen.getByPlaceholderText('John Doe'), 'Jane Doe');
+    await user.type(screen.getByPlaceholderText('you@example.com'), 'jane@example.com');
+    await user.type(screen.getByPlaceholderText('Min 8 characters'), 'supersecret123');
+    await user.selectOptions(screen.getByLabelText('Security question'), 'What city were you born in?');
+    await user.type(screen.getByPlaceholderText('Answer is case-insensitive'), 'Paris');
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+
+    await waitFor(() =>
+      expect(mockRegister).toHaveBeenCalledWith(
+        'Jane Doe',
+        'jane@example.com',
+        'supersecret123',
+        'What city were you born in?',
+        'Paris'
+      )
+    );
+  });
+
   it('negative: a duplicate-email rejection from the server shows an error and does not navigate', async () => {
     mockRegister.mockRejectedValue(new Error('conflict'));
     const user = userEvent.setup();

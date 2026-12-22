@@ -5,6 +5,7 @@ import { Logo } from '@/components/ui/Logo';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import toast from 'react-hot-toast';
 import axios from 'axios';
 
@@ -112,17 +113,12 @@ export default function RegisterPage() {
             <p className="text-xs text-muted mb-3">
               Set a security question to recover your account if you forget your password.
             </p>
-            <div className="flex flex-col gap-1 mb-3">
-              <label className="text-sm font-medium text-ink">Security question</label>
-              <select
-                value={securityQuestion}
-                onChange={(e) => setSecurityQuestion(e.target.value)}
-                className="border border-line rounded-lg px-3 py-2 text-sm outline-none focus:border-accent-violet focus:ring-2 focus:ring-accent-violet/30 bg-surface text-ink"
-              >
+            <div className="mb-3">
+              <Select label="Security question" value={securityQuestion} onChange={(e) => setSecurityQuestion(e.target.value)}>
                 {SECURITY_QUESTIONS.map((q) => (
                   <option key={q} value={q}>{q}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <Input
               label="Your answer"
